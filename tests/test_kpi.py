@@ -1,0 +1,284 @@
+"""Checks against the agreed numbers in BUILD_PLAN.md section 7 (bundled data).
+
+Percentages are compared in percentage points to two decimals (tolerance 0.01 pp),
+counts exactly. Expected values must never be edited to make a test pass.
+
+Not here yet (need the stage 3 upload and locking code): "Lock check" and
+"Synthetic October".
+"""
+
+import io
+import json
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+import kpi
+
+ROOT = Path(__file__).resolve().parent.parent
+SEPT = "2026-09"
+PP = 0.01          # tolerance in percentage points
+
+
+def pct(x):
+    """Fraction -> percentage points."""
+    return x * 100
+
+
+@pytest.fixture(scope="session")
+def cfg():
+    return kpi.load_config(ROOT / "config.yaml")
+
+
+@pytest.fixture(scope="session")
+def data(cfg):
+    return kpi.load_all(ROOT / "data", cfg)
+
+
+@pytest.fixture(scope="session")
+def cohort_ids(data, cfg):
+    return kpi.stable_cohort(data["staff"], cfg, SEPT)["accountant_id"]
+
+
+@pytest.fixture(scope="session")
+def mira_all(data, cfg):
+    return kpi.mira_documents(data, cfg)
+
+
+# --- Cohort -----------------------------------------------------------------
+
+def test_cohort_size(data, cfg):
+    cohort = kpi.stable_cohort(data["staff"], cfg, SEPT)
+    assert len(cohort) == 38
+    assert cohort["office"].value_counts().to_dict() == {"LJ": 15, "ZG": 12, "BG": 11}
+
+
+# --- Tilen bridge ------------------------------------------------------------
+
+def test_t0_baseline_and_september(data, cfg):
+    group = kpi.kpi_by_office(data, cfg, SEPT, include_queue=False, stopwatch="raw").loc["Group"]
+    assert group["baseline_minutes"] == pytest.approx(159_720)
+    assert group["baseline_docs"] == 19_337
+    assert group["baseline_min_per_doc"] == pytest.approx(8.2598, abs=1e-4)
+    assert group["month_minutes"] == pytest.approx(44_919.33, abs=0.01)
+    assert group["month_docs"] == 7_926
+    assert group["month_min_per_doc"] == pytest.approx(5.6673, abs=1e-4)
+
+
+def test_t0_reduction_by_office(data, cfg):
+    table = kpi.kpi_by_office(data, cfg, SEPT, include_queue=False, stopwatch="raw")
+    assert pct(table.loc["Group", "reduction"]) == pytest.approx(31.39, abs=PP)
+    assert pct(table.loc["LJ", "reduction"]) == pytest.approx(28.51, abs=PP)
+    assert pct(table.loc["ZG", "reduction"]) == pytest.approx(39.69, abs=PP)
+    assert pct(table.loc["BG", "reduction"]) == pytest.approx(26.88, abs=PP)
+
+
+def test_pilot_double_count_trap(data, cfg):
+    """Stacking both files counts the Zagreb pilot twice (33.4%); the default must not."""
+    stacked = pd.concat([data["v3"], data["cloud"]], ignore_index=True)
+    trap = kpi.group_reduction(data, cfg, SEPT, timesheets=stacked, include_queue=False, stopwatch="raw")
+    assert round(pct(trap), 1) == 33.4
+    default = kpi.group_reduction(data, cfg, SEPT, include_queue=False, stopwatch="raw")
+    assert pct(default) == pytest.approx(31.39, abs=PP)
+
+
+def test_t1_with_219(data, cfg, cohort_ids):
+    t1 = kpi.group_reduction(data, cfg, SEPT, include_queue=True, stopwatch="raw")
+    assert pct(t1) == pytest.approx(27.21, abs=PP)
+    queue = data["timesheets"]
+    queue = queue[queue["person_id"].isin(cohort_ids) & (queue["task_code"] == 219)]
+    assert len(queue) == 116
+    assert queue["minutes_raw"].sum() == pytest.approx(2_736.55, abs=0.01)
+
+
+def test_grid_only(data, cfg):
+    grid_only = kpi.group_reduction(data, cfg, SEPT, include_queue=False, stopwatch="grid")
+    assert pct(grid_only) == pytest.approx(17.22, abs=PP)
+
+
+def test_t2_headline_by_office(data, cfg):
+    """Default config = agreed measure (codes 210-219, grid, all posted documents)."""
+    table = kpi.kpi_by_office(data, cfg, SEPT)
+    assert pct(table.loc["Group", "reduction"]) == pytest.approx(11.79, abs=PP)
+    assert pct(table.loc["LJ", "reduction"]) == pytest.approx(12.70, abs=PP)
+    assert pct(table.loc["ZG", "reduction"]) == pytest.approx(21.80, abs=PP)
+    assert pct(table.loc["BG", "reduction"]) == pytest.approx(0.99, abs=PP)
+
+
+def test_t3_human_touch(data, cfg):
+    table = kpi.kpi_by_office(data, cfg, SEPT, doc_scope="human_touch")
+    assert pct(table.loc["Group", "reduction"]) == pytest.approx(2.41, abs=PP)
+    assert table.loc["Group", "month_docs"] == 7_164
+
+
+def test_tilen_bridge_steps(data, cfg):
+    bridge = kpi.tilen_bridge(data, cfg, SEPT).set_index("step")["reduction"].map(pct)
+    assert bridge.round(2).to_dict() == {"T0": 31.39, "T1": 27.21, "T2": 11.79, "T3": 2.41}
+
+
+# --- Ivo bridge ----------------------------------------------------------------
+
+def test_ivo_bridge(data, cfg):
+    bridge = kpi.ivo_bridge(data, cfg, SEPT).set_index("step")
+    i0 = bridge.loc["I0"]
+    assert i0["baseline_min_per_doc"] == pytest.approx(158.285, abs=0.001)
+    assert i0["month_min_per_doc"] == pytest.approx(177.285, abs=0.001)
+    assert pct(i0["reduction"]) == pytest.approx(-12.00, abs=PP)
+    assert pct(bridge.loc["I1", "reduction"]) == pytest.approx(-10.97, abs=PP)
+    assert pct(bridge.loc["I2", "reduction"]) == pytest.approx(9.05, abs=PP)
+    assert pct(bridge.loc["I3", "reduction"]) == pytest.approx(17.80, abs=PP)
+    # I5 lands on T2
+    assert pct(bridge.loc["I5", "reduction"]) == pytest.approx(11.79, abs=PP)
+
+
+# --- Scenario grid ---------------------------------------------------------------
+
+@pytest.mark.parametrize("queue_filter, expected", [
+    ("all", [9.53, 11.43, 11.79]),
+    ("noted", [10.42, 12.30, 12.73]),
+    ("mira", [11.52, 13.37, 13.94]),
+])
+def test_scenario_grid(data, cfg, queue_filter, expected):
+    grid = kpi.scenario_grid(data, cfg, SEPT)
+    actual = [pct(v) for v in grid.loc[queue_filter]]
+    assert actual == pytest.approx(expected, abs=PP)
+
+
+# --- Zagreb pilot ------------------------------------------------------------------
+
+def test_pilot_mean_gap(data, cfg, cohort_ids):
+    gap, pairs = kpi.pilot_mean_gap(kpi.pilot_pairs(data, cfg), cfg, cohort_ids)
+    assert pairs == 189
+    assert gap == pytest.approx(8.2239, abs=1e-4)
+
+
+def test_pilot_mean_gap_all_staff_differs(data, cfg):
+    """Rule check from 5.4: over all staff the gap would be 8.2527."""
+    gap, _ = kpi.pilot_mean_gap(kpi.pilot_pairs(data, cfg), cfg, data["staff"]["accountant_id"])
+    assert gap == pytest.approx(8.2527, abs=1e-4)
+
+
+def test_pilot_calibration(data, cfg):
+    table = kpi.pilot_calibration(kpi.pilot_pairs(data, cfg), cfg).set_index("codes")
+    all_codes, doc_codes = table.iloc[0], table.iloc[1]
+    assert (all_codes["pairs"], all_codes["fit_grid_rule"]) == (373, 367)
+    assert (doc_codes["pairs"], doc_codes["fit_grid_rule"]) == (203, 201)
+    assert doc_codes["v3_minutes"] == pytest.approx(7_620)
+    assert doc_codes["cloud_minutes"] == pytest.approx(5_944.70, abs=0.01)
+
+
+# --- Quality segments ----------------------------------------------------------------
+
+def segment_totals(segments, **filters):
+    rows = segments
+    for column, condition in filters.items():
+        rows = rows[condition(rows[column])]
+    return rows[["reviewed", "corrected", "not_reviewed"]].sum()
+
+
+def test_serbian_scans_high_confidence_cohort(data, cfg, cohort_ids):
+    segments = kpi.quality_segments(kpi.mira_documents(data, cfg, people=cohort_ids))
+    high_scans = dict(format=lambda c: c == "pdf_scan", confidence_band=lambda c: c == ">= 0.90")
+    serbian = segment_totals(segments, issuer_country=lambda c: c == "RS", **high_scans)
+    others = segment_totals(segments, issuer_country=lambda c: c != "RS", **high_scans)
+    assert (serbian["corrected"], serbian["reviewed"]) == (220, 318)
+    assert (others["corrected"], others["reviewed"]) == (13, 216)
+
+
+def test_einvoices_counts_only(mira_all):
+    segments = kpi.quality_segments(mira_all)
+    einv = dict(format=lambda c: c == "einvoice_xml")
+    low = segment_totals(segments, confidence_band=lambda c: c != ">= 0.90", **einv)
+    high = segment_totals(segments, confidence_band=lambda c: c == ">= 0.90", **einv)
+    assert (low["corrected"], low["not_reviewed"]) == (72, 164)
+    assert (high["corrected"], high["not_reviewed"]) == (9, 660)
+    # e-invoices never get a correction rate
+    assert segments.loc[segments["format"] == "einvoice_xml", "correction_rate"].isna().all()
+
+
+def test_review_lists(mira_all, cfg, cohort_ids):
+    scans = kpi.review_list_serbian_scans(mira_all, cfg)
+    assert len(scans) == 106
+    assert scans["owner_id"].isin(cohort_ids).sum() == 98
+    assert len(kpi.review_list_low_confidence_einvoices(mira_all, cfg)) == 164
+    assert set(kpi.REVIEWER_COLUMNS) <= set(scans.columns)
+
+
+# --- Operations view -----------------------------------------------------------------
+
+def test_operations_cohort_rule(data, cfg):
+    """Check only, not displayed: September vs August, employed throughout both months."""
+    people, docs = kpi.operations_cohort(data, cfg, "2026-08", SEPT)
+    assert len(people) == 39
+    assert len(docs) == 8_052
+    assert "BG13" not in set(people)
+
+
+def test_operations_view_waits_for_october(data, cfg):
+    result = kpi.operations_comparison(data, cfg, SEPT)
+    assert result == {"available": False, "message": "First comparison: October 2026"}
+
+
+# --- Clock change ----------------------------------------------------------------------
+
+def test_clock_change_uses_local_date(data):
+    csv = (
+        "entry_id,user_email,office,client_id,task_code,started_at,duration_sec,note\n"
+        "t1,ana.novak@bilancaplus.hr,Zagreb,Z050,211,2026-10-24T23:50:00+02:00,600,\n"
+        "t2,ana.novak@bilancaplus.hr,Zagreb,Z050,211,2026-10-26T23:50:00+01:00,600,\n"
+        "t3,ana.novak@bilancaplus.hr,Zagreb,Z050,211,2026-10-31T00:10:00+01:00,600,\n"
+    )
+    cloud = kpi.load_cloud(io.StringIO(csv), data["staff"])
+    assert cloud["date"].tolist() == ["2026-10-24", "2026-10-26", "2026-10-31"]
+    assert cloud["month"].tolist() == ["2026-10"] * 3
+    assert cloud["minutes_grid"].tolist() == [15, 15, 15]
+
+
+def test_unknown_email_is_an_error(data):
+    csv = ("entry_id,user_email,office,client_id,task_code,started_at,duration_sec,note\n"
+           "t1,new.hire@bilancaplus.hr,Zagreb,Z050,211,2026-10-05T09:00:00+02:00,600,\n")
+    with pytest.raises(kpi.DataError):
+        kpi.load_cloud(io.StringIO(csv), data["staff"])
+
+
+# --- Volume and overtime --------------------------------------------------------------
+
+def test_volume(data, cfg):
+    work = kpi.workload(data, cfg, SEPT)
+    assert pct(kpi.change_vs_baseline(work, cfg, SEPT, "documents")) == pytest.approx(22.97, abs=PP)
+    assert pct(kpi.change_vs_baseline(work, cfg, SEPT, "document_hours_grid")) == pytest.approx(8.47, abs=PP)
+
+
+def test_belgrade_overtime(data, cfg):
+    work = kpi.workload(data, cfg, SEPT)
+    bg = work[work["office"] == "BG"].set_index("month")["overtime_h"]
+    assert bg["2026-08"] == pytest.approx(82.5)
+    assert bg[SEPT] == pytest.approx(152.0)
+    assert round(pct(kpi.change_vs_previous(work, SEPT, "overtime_h", "BG")), 1) == 84.2
+    assert round(pct(kpi.change_vs_baseline(work, cfg, SEPT, "overtime_h", "BG")), 1) == 54.1
+
+
+# --- Facts stated in section 5.9 (data checks) -------------------------------------------
+
+def test_coverage_flags(data, cfg):
+    """5.9: flags 7 of 152 person-months (5 in August, 2 in September)."""
+    table = kpi.coverage(data, cfg, SEPT)
+    assert len(table) == 152
+    flagged = table[table["flagged"]]
+    assert flagged["month"].value_counts().to_dict() == {"2026-08": 5, SEPT: 2}
+
+
+def test_carry_over_shares(data, cfg):
+    """5.9: June 27%, July 25%, August 25%, September 22%."""
+    shares = kpi.carry_over(data, cfg).set_index("month")["share"]
+    assert [round(pct(shares[m])) for m in ["2026-06", "2026-07", "2026-08", SEPT]] == [27, 25, 25, 22]
+
+
+# --- Reproducibility ---------------------------------------------------------------------
+
+def test_cli_writes_results(tmp_path):
+    kpi.main(["--data", str(ROOT / "data"), "--out", str(tmp_path), "--config", str(ROOT / "config.yaml")])
+    results = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    assert pct(results["headline"]["reduction"]) == pytest.approx(11.79, abs=PP)
+    assert len(results["input_fingerprints"]) == 6

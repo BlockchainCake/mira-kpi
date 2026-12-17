@@ -1,0 +1,802 @@
+"""Mira KPI engine for Bilanca Plus.
+
+Every number shown in the app comes from this module. All functions are plain and
+deterministic: same input files + same config.yaml = same results.
+
+Command line:
+    python kpi.py --data data/ --out out/
+"""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import yaml
+
+ENGINE_VERSION = "0.1.0"
+
+INPUT_FILES = [
+    "timesheets_v3.csv",
+    "timesheets_cloud.csv",
+    "documents.csv",
+    "accountants.csv",
+    "task_codes.csv",
+    "payroll_paid_hours.csv",
+]
+
+TIMESHEET_COLUMNS = [
+    "entry_id", "person_id", "office", "client_id", "task_code",
+    "date", "month", "minutes_raw", "minutes_grid", "note", "source",
+]
+
+
+class DataError(Exception):
+    """An input problem that must block publication (see BUILD_PLAN section 3)."""
+
+
+# ---------------------------------------------------------------------------
+# 1. Load and normalise
+# ---------------------------------------------------------------------------
+
+def load_config(path="config.yaml"):
+    """Read config.yaml into a dict."""
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def load_accountants(path):
+    """Staff list: one row per person with office, role and employment dates."""
+    return pd.read_csv(path, dtype=str).astype({"fte": float})
+
+
+def load_task_codes(path):
+    """Klokan task codes with their group (DOC, SYS, ...)."""
+    return pd.read_csv(path, dtype={"code": int})
+
+
+def load_payroll(path):
+    """Paid and contracted hours per person and month."""
+    return pd.read_csv(path, dtype={"accountant_id": str, "month": str})
+
+
+def load_documents(path, staff):
+    """ERP document register. Month is taken from posted_at (empty = not posted).
+
+    owner_office = office of the owner (documents follow their owner).
+    auto_posted = structured e-invoice posted by Mira without anyone opening it.
+    """
+    docs = pd.read_csv(path, dtype=str).astype({"mira_confidence": float})
+    docs["owner_office"] = docs["owner_id"].map(dict(zip(staff["accountant_id"], staff["office"])))
+    docs["month"] = docs["posted_at"].str[:7]
+    docs["received_month"] = docs["received_at"].str[:7]
+    docs["auto_posted"] = (docs["format"] == "einvoice_xml") & (docs["processed_by"] == "mira")
+    return docs
+
+
+def load_v3(path, staff):
+    """Klokan v3 export (';', BOM, decimal comma, dd.mm.yyyy, hours) in the common schema.
+
+    v3 hours are already booked in quarter hours, so raw and grid minutes are the same.
+    """
+    raw = pd.read_csv(path, sep=";", encoding="utf-8-sig", decimal=",",
+                      dtype={"entry_id": str, "accountant_id": str, "client_id": str, "note": str})
+    unknown = sorted(set(raw["accountant_id"]) - set(staff["accountant_id"]))
+    if unknown:
+        raise DataError(f"v3 user codes not in accountants.csv: {unknown}")
+    dates = pd.to_datetime(raw["date"], format="%d.%m.%Y", errors="coerce")
+    if dates.isna().any():
+        raise DataError(f"v3: {dates.isna().sum()} dates could not be parsed (expected dd.mm.yyyy)")
+    out = pd.DataFrame({
+        "entry_id": raw["entry_id"],
+        "person_id": raw["accountant_id"],
+        "client_id": raw["client_id"].fillna(""),
+        "task_code": raw["task_code"].astype(int),
+        "date": dates.dt.strftime("%Y-%m-%d"),
+        "minutes_raw": raw["hours"] * 60,
+        "note": raw["note"],
+        "source": "v3",
+    })
+    out["minutes_grid"] = out["minutes_raw"]
+    return finish_timesheet(out, staff)
+
+
+def load_cloud(path_or_buffer, staff, grid_minutes=15):
+    """Klokan Cloud export in the common schema.
+
+    The local date is the first 10 characters of started_at, as written. It is
+    never converted to UTC, because the offset changes from +02:00 to +01:00 in October.
+    minutes_grid = duration rounded up to the next full grid_minutes.
+    """
+    raw = pd.read_csv(path_or_buffer, dtype={"entry_id": str, "user_email": str,
+                                             "client_id": str, "note": str})
+    email_to_id = dict(zip(staff["email"], staff["accountant_id"]))
+    unknown = sorted(set(raw["user_email"]) - set(email_to_id))
+    if unknown:
+        raise DataError(f"Cloud emails not in accountants.csv: {unknown}")
+    ok_dates = raw["started_at"].str.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?[+-]\d{2}:\d{2}$")
+    if not ok_dates.all():
+        raise DataError(f"Cloud: {(~ok_dates).sum()} started_at values could not be parsed")
+    seconds = pd.to_numeric(raw["duration_sec"], errors="coerce")
+    if seconds.isna().any():
+        raise DataError(f"Cloud: {seconds.isna().sum()} durations could not be parsed")
+    grid_seconds = grid_minutes * 60
+    out = pd.DataFrame({
+        "entry_id": raw["entry_id"],
+        "person_id": raw["user_email"].map(email_to_id),
+        "client_id": raw["client_id"].fillna(""),
+        "task_code": raw["task_code"].astype(int),
+        "date": raw["started_at"].str[:10],
+        "minutes_raw": seconds / 60,
+        "minutes_grid": np.ceil(seconds / grid_seconds) * grid_minutes,
+        "note": raw["note"],
+        "source": "cloud",
+    })
+    return finish_timesheet(out, staff)
+
+
+def finish_timesheet(df, staff):
+    """Add month and the person's office (from the staff list) and order the columns."""
+    df["month"] = df["date"].str[:7]
+    df["office"] = df["person_id"].map(dict(zip(staff["accountant_id"], staff["office"])))
+    return df[TIMESHEET_COLUMNS]
+
+
+def combine_timesheets(v3, cloud, cfg):
+    """One time table: v3 + Cloud, ignoring Cloud entries before Cloud go-live.
+
+    This stops the Zagreb pilot weeks (logged in both apps) from being counted twice.
+    """
+    cloud_live = cloud[cloud["date"] >= cfg["time"]["cloud_start"]]
+    return pd.concat([v3, cloud_live], ignore_index=True)
+
+
+def load_all(data_dir, cfg):
+    """Load and normalise all six input files from one folder."""
+    data_dir = Path(data_dir)
+    staff = load_accountants(data_dir / "accountants.csv")
+    v3 = load_v3(data_dir / "timesheets_v3.csv", staff)
+    cloud = load_cloud(data_dir / "timesheets_cloud.csv", staff, cfg["time"]["grid_minutes"])
+    return {
+        "staff": staff,
+        "task_codes": load_task_codes(data_dir / "task_codes.csv"),
+        "payroll": load_payroll(data_dir / "payroll_paid_hours.csv"),
+        "documents": load_documents(data_dir / "documents.csv", staff),
+        "v3": v3,
+        "cloud": cloud,
+        "timesheets": combine_timesheets(v3, cloud, cfg),
+    }
+
+
+def file_fingerprints(data_dir):
+    """SHA-256 of each input file, so an auditor can confirm the same files were used."""
+    result = {}
+    for name in INPUT_FILES:
+        path = Path(data_dir) / name
+        if path.exists():
+            result[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 2. Cohorts
+# ---------------------------------------------------------------------------
+
+def month_start(month):
+    """'2026-09' -> '2026-09-01'."""
+    return f"{month}-01"
+
+
+def month_end(month):
+    """'2026-09' -> '2026-09-30'."""
+    return pd.Period(month, freq="M").end_time.strftime("%Y-%m-%d")
+
+
+def employed_cohort(staff, cfg, first_day, last_day):
+    """Cohort-role staff employed on every day from first_day to last_day."""
+    in_role = staff["role"].isin(cfg["cohort"]["roles"])
+    started = staff["start_date"] <= first_day
+    not_left = staff["end_date"].isna() | (staff["end_date"] >= last_day)
+    return staff[in_role & started & not_left]
+
+
+def stable_cohort(staff, cfg, month):
+    """Summer comparison cohort: employed through the whole baseline and the measured month."""
+    return employed_cohort(staff, cfg, month_start(cfg["baseline_months"][0]), month_end(month))
+
+
+def both_months_cohort(staff, cfg, earlier_month, later_month):
+    """Month-over-month cohort: employed throughout both compared months."""
+    return employed_cohort(staff, cfg, month_start(earlier_month), month_end(later_month))
+
+
+# ---------------------------------------------------------------------------
+# 3. Core selection helpers
+# ---------------------------------------------------------------------------
+
+def filter_queue_entries(queue, queue_filter):
+    """Queue (219) definitions: all entries, entries with a note, or entries whose note names Mira."""
+    if queue_filter == "all":
+        return queue
+    notes = queue["note"].fillna("").str.strip()
+    if queue_filter == "noted":
+        return queue[notes != ""]
+    if queue_filter == "mira":
+        return queue[notes.str.contains("mira", case=False)]
+    raise ValueError(f"Unknown queue filter: {queue_filter}")
+
+
+def select_time(timesheets, people, months, cfg, include_queue, queue_filter="all"):
+    """Time entries of these people in these months on document codes (and 219 if included)."""
+    rows = timesheets[timesheets["person_id"].isin(people) & timesheets["month"].isin(months)]
+    selected = [rows[rows["task_code"].isin(cfg["time"]["doc_codes"])]]
+    if include_queue:
+        queue = rows[rows["task_code"] == cfg["time"]["queue_code"]]
+        selected.append(filter_queue_entries(queue, queue_filter))
+    return pd.concat(selected, ignore_index=True)
+
+
+def select_documents(docs, people, months, cfg, scope):
+    """Posted documents of the configured types, owned by these people, posted in these months."""
+    rows = docs[docs["owner_id"].isin(people)
+                & docs["month"].isin(months)
+                & docs["doc_type"].isin(cfg["documents"]["types"])]
+    if scope == "human_touch":
+        rows = rows[~rows["auto_posted"]]
+    elif scope != "all":
+        raise ValueError(f"Unknown document scope: {scope}")
+    return rows
+
+
+def per_office(values_by_office, cfg):
+    """Reindex an office Series to the configured office order and add the pooled group total."""
+    values = values_by_office.reindex(list(cfg["offices"]), fill_value=0)
+    values["Group"] = values.sum()
+    return values
+
+
+def reduction(baseline_per_doc, month_per_doc):
+    """KPI = 1 - (month minutes per doc / baseline minutes per doc)."""
+    return 1 - month_per_doc / baseline_per_doc
+
+
+# ---------------------------------------------------------------------------
+# 4. Core KPI per office
+# ---------------------------------------------------------------------------
+
+def measure_options(cfg, **overrides):
+    """The measurement options from config.yaml, with any overrides applied (used by bridges)."""
+    options = {
+        "include_queue": cfg["time"]["include_queue"],
+        "stopwatch": cfg["time"]["stopwatch"],
+        "doc_scope": cfg["documents"]["scope"],
+        "queue_filter": "all",
+        "baseline_entry_offset": 0.0,
+    }
+    for key, value in overrides.items():
+        if key not in options:
+            raise ValueError(f"Unknown option: {key}")
+        options[key] = value
+    return options
+
+
+def kpi_by_office(data, cfg, month, timesheets=None, **overrides):
+    """Minutes per document in baseline vs month, and the reduction, per office and group.
+
+    Group is pooled totals, never an average of office percentages.
+    baseline_entry_offset (minutes) is subtracted from every baseline entry (scenario grid).
+    """
+    options = measure_options(cfg, **overrides)
+    if timesheets is None:
+        timesheets = data["timesheets"]
+    cohort = stable_cohort(data["staff"], cfg, month)
+    people = cohort["accountant_id"]
+    minutes_col = "minutes_grid" if options["stopwatch"] == "grid" else "minutes_raw"
+
+    periods = {"baseline": cfg["baseline_months"], "month": [month]}
+    table = pd.DataFrame(index=pd.Index(list(cfg["offices"]) + ["Group"], name="office"))
+    table["cohort_size"] = per_office(cohort.groupby("office").size(), cfg)
+    for name, months in periods.items():
+        time = select_time(timesheets, people, months, cfg,
+                           options["include_queue"], options["queue_filter"])
+        minutes = time[minutes_col]
+        if name == "baseline":
+            minutes = minutes - options["baseline_entry_offset"]
+        docs = select_documents(data["documents"], people, months, cfg, options["doc_scope"])
+        table[f"{name}_minutes"] = per_office(minutes.groupby(time["office"]).sum(), cfg)
+        table[f"{name}_docs"] = per_office(docs.groupby("owner_office").size(), cfg)
+        table[f"{name}_min_per_doc"] = table[f"{name}_minutes"] / table[f"{name}_docs"]
+    table["reduction"] = reduction(table["baseline_min_per_doc"], table["month_min_per_doc"])
+    return table
+
+
+
+def group_reduction(data, cfg, month, **overrides):
+    """Group (pooled) reduction for one set of options. Shortcut used by bridges and scenarios."""
+    return kpi_by_office(data, cfg, month, **overrides).loc["Group", "reduction"]
+
+
+# ---------------------------------------------------------------------------
+# 5. September reconciliation: two bridges
+# ---------------------------------------------------------------------------
+
+TILEN_STEPS = [
+    ("T0", "Tilen's method: codes 210-218, raw minutes, all posted documents",
+     dict(include_queue=False, stopwatch="raw", doc_scope="all")),
+    ("T1", "+ code 219 (Mira queue)",
+     dict(include_queue=True, stopwatch="raw", doc_scope="all")),
+    ("T2", "+ Cloud rounded up to 15 min (same stopwatch as v3) = agreed measure",
+     dict(include_queue=True, stopwatch="grid", doc_scope="all")),
+    ("T3", "Definition choice: human-touch documents only (auto-posted e-invoices out)",
+     dict(include_queue=True, stopwatch="grid", doc_scope="human_touch")),
+]
+
+
+def bridge_row(step, description, table):
+    """One bridge step as a dict, taken from the Group row of a kpi_by_office table."""
+    group = table.loc["Group"]
+    return {
+        "step": step,
+        "description": description,
+        "baseline_minutes": group["baseline_minutes"],
+        "baseline_docs": group["baseline_docs"],
+        "baseline_min_per_doc": group["baseline_min_per_doc"],
+        "month_minutes": group["month_minutes"],
+        "month_docs": group["month_docs"],
+        "month_min_per_doc": group["month_min_per_doc"],
+        "reduction": group["reduction"],
+    }
+
+
+def tilen_bridge(data, cfg, month):
+    """From Tilen's 31.4% to the agreed measure, one rule change at a time."""
+    rows = []
+    for step, description, options in TILEN_STEPS:
+        table = kpi_by_office(data, cfg, month, **options)
+        rows.append(bridge_row(step, description, table))
+    return pd.DataFrame(rows)
+
+
+def payroll_per_doc(data, cfg, month, people, doc_types, include_auto_posted):
+    """Paid minutes per document (Ivo's lens), baseline vs month.
+
+    people=None means all staff: all paid hours and all documents regardless of owner.
+    """
+    payroll = data["payroll"]
+    docs = data["documents"]
+    docs = docs[docs["doc_type"].isin(doc_types)]
+    if people is not None:
+        payroll = payroll[payroll["accountant_id"].isin(people)]
+        docs = docs[docs["owner_id"].isin(people)]
+    if not include_auto_posted:
+        docs = docs[~docs["auto_posted"]]
+    row = {}
+    for name, months in {"baseline": cfg["baseline_months"], "month": [month]}.items():
+        row[f"{name}_minutes"] = payroll.loc[payroll["month"].isin(months), "paid_h"].sum() * 60
+        row[f"{name}_docs"] = int(docs["month"].isin(months).sum())
+        row[f"{name}_min_per_doc"] = row[f"{name}_minutes"] / row[f"{name}_docs"]
+    row["reduction"] = reduction(row["baseline_min_per_doc"], row["month_min_per_doc"])
+    return row
+
+
+def ivo_bridge(data, cfg, month):
+    """From Ivo's payroll number (-12%) to the agreed measure, one change at a time.
+
+    I0-I3 use paid hours; I4-I5 replace paid time with recorded document time (lands on T2).
+    """
+    cohort = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    invoices = ["incoming_invoice"]
+    in_scope = cfg["documents"]["types"]
+    steps = [
+        ("I0", "Ivo: all staff paid hours / incoming invoices touched by a person",
+         payroll_per_doc(data, cfg, month, None, invoices, False)),
+        ("I1", "Cohort only (paid hours and documents)",
+         payroll_per_doc(data, cfg, month, cohort, invoices, False)),
+        ("I2", "+ bank lines back in",
+         payroll_per_doc(data, cfg, month, cohort, in_scope, False)),
+        ("I3", "+ auto-posted e-invoices back in (= payroll per document)",
+         payroll_per_doc(data, cfg, month, cohort, in_scope, True)),
+    ]
+    rows = [{"step": s, "description": d, **values} for s, d, values in steps]
+    recorded = [
+        ("I4", "Replace paid time with recorded time on codes 210-219 (two stopwatches)",
+         dict(include_queue=True, stopwatch="raw", doc_scope="all")),
+        ("I5", "Same stopwatch: Cloud rounded up to 15 min (= T2, agreed measure)",
+         dict(include_queue=True, stopwatch="grid", doc_scope="all")),
+    ]
+    for step, description, options in recorded:
+        rows.append(bridge_row(step, description, kpi_by_office(data, cfg, month, **options)))
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# 6. Zagreb pilot calibration and the scenario grid (the range)
+# ---------------------------------------------------------------------------
+
+PAIR_KEYS = ["person_id", "date", "client_id", "task_code"]
+
+
+def unique_keys_only(entries):
+    """Keep only entries whose (person, date, client, task) key appears once."""
+    return entries[~entries.duplicated(PAIR_KEYS, keep=False)]
+
+
+def pilot_pairs(data, cfg):
+    """Match v3 and Cloud entries of the pilot office in the pilot window (unique keys only).
+
+    fits = v3 minutes equal the Cloud minutes rounded up to the grid.
+    """
+    pilot = cfg["pilot"]
+    sides = []
+    for entries in (data["v3"], data["cloud"]):
+        in_window = entries[(entries["office"] == pilot["office"])
+                            & (entries["date"] >= pilot["start"])
+                            & (entries["date"] <= pilot["end"])]
+        sides.append(unique_keys_only(in_window))
+    v3, cloud = sides
+    pairs = v3[PAIR_KEYS + ["minutes_raw"]].merge(
+        cloud[PAIR_KEYS + ["minutes_raw", "minutes_grid"]], on=PAIR_KEYS, suffixes=("_v3", "_cloud"))
+    pairs = pairs.rename(columns={"minutes_raw_v3": "v3_minutes",
+                                  "minutes_raw_cloud": "cloud_minutes",
+                                  "minutes_grid": "cloud_minutes_grid"})
+    pairs["fits"] = pairs["v3_minutes"] == pairs["cloud_minutes_grid"]
+    pairs["gap"] = pairs["v3_minutes"] - pairs["cloud_minutes"]
+    return pairs
+
+
+def pilot_calibration(pairs, cfg):
+    """Summary of the pilot pairs: all codes and document codes only."""
+    doc_pairs = pairs[pairs["task_code"].isin(cfg["time"]["doc_codes"])]
+    rows = []
+    for label, subset in [("All codes", pairs), ("Document codes 210-218", doc_pairs)]:
+        rows.append({
+            "codes": label,
+            "pairs": len(subset),
+            "fit_grid_rule": int(subset["fits"].sum()),
+            "v3_minutes": subset["v3_minutes"].sum(),
+            "cloud_minutes": subset["cloud_minutes"].sum(),
+        })
+    return pd.DataFrame(rows)
+
+
+def pilot_mean_gap(pairs, cfg, people):
+    """Mean minutes (v3 - Cloud) per pair: document codes, given people only.
+
+    Returns (gap, number of pairs).
+    """
+    subset = pairs[pairs["task_code"].isin(cfg["time"]["doc_codes"]) & pairs["person_id"].isin(people)]
+    return subset["gap"].mean(), len(subset)
+
+
+def scenario_grid(data, cfg, month):
+    """Reduction under 3 stopwatch treatments x 3 queue definitions (the headline range).
+
+    This is a sensitivity range, not a confidence interval.
+    """
+    cohort = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    gap, _ = pilot_mean_gap(pilot_pairs(data, cfg), cfg, cohort)
+    treatments = {
+        "Subtract pilot mean gap per v3 entry": dict(stopwatch="raw", baseline_entry_offset=gap),
+        "Subtract 7.5 min per v3 entry": dict(stopwatch="raw",
+                                              baseline_entry_offset=cfg["scenarios"]["fixed_offset_minutes"]),
+        "Round Cloud up to 15 min": dict(stopwatch="grid", baseline_entry_offset=0.0),
+    }
+    grid = pd.DataFrame(index=cfg["scenarios"]["queue_filters"], columns=list(treatments), dtype=float)
+    for queue_filter in grid.index:
+        for name, options in treatments.items():
+            grid.loc[queue_filter, name] = group_reduction(
+                data, cfg, month, include_queue=True, queue_filter=queue_filter, **options)
+    grid.index.name = "queue_219"
+    return grid
+
+
+# ---------------------------------------------------------------------------
+# 7. Workload, volume and overtime
+# ---------------------------------------------------------------------------
+
+def workload(data, cfg, month):
+    """Per office and month (baseline months + month).
+
+    Paid, contracted and overtime hours are all staff (payroll view).
+    Documents and document hours (codes 210-219, grid) are the stable cohort of the KPI.
+    """
+    months = cfg["baseline_months"] + [month]
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    payroll = data["payroll"].copy()
+    payroll["office"] = payroll["accountant_id"].map(dict(zip(data["staff"]["accountant_id"],
+                                                              data["staff"]["office"])))
+    payroll["overtime_h"] = payroll["paid_h"] - payroll["contracted_h"]
+    time = select_time(data["timesheets"], people, months, cfg, include_queue=True)
+    docs = select_documents(data["documents"], people, months, cfg, scope="all")
+
+    rows = []
+    for m in months:
+        for office in list(cfg["offices"]) + ["Group"]:
+            pay = payroll[(payroll["month"] == m) & in_office(payroll["office"], office)]
+            t = time[(time["month"] == m) & in_office(time["office"], office)]
+            d = docs[(docs["month"] == m) & in_office(docs["owner_office"], office)]
+            rows.append({
+                "month": m, "office": office,
+                "paid_h": pay["paid_h"].sum(),
+                "contracted_h": pay["contracted_h"].sum(),
+                "overtime_h": pay["overtime_h"].sum(),
+                "documents": len(d),
+                "document_hours_grid": t["minutes_grid"].sum() / 60,
+            })
+    return pd.DataFrame(rows)
+
+
+def in_office(offices, office):
+    """Boolean mask for one office; 'Group' selects every office."""
+    if office == "Group":
+        return offices.notna()
+    return offices == office
+
+
+def change_vs_baseline(work, cfg, month, column, office="Group"):
+    """Change of a workload column in the month vs the baseline monthly average."""
+    rows = work[work["office"] == office].set_index("month")[column]
+    return rows[month] / rows[cfg["baseline_months"]].mean() - 1
+
+
+def change_vs_previous(work, month, column, office="Group"):
+    """Change of a workload column in the month vs the month before."""
+    rows = work[work["office"] == office].set_index("month")[column]
+    return rows[month] / rows[previous_month(month)] - 1
+
+
+# ---------------------------------------------------------------------------
+# 8. Quality segments: where Mira needs a human
+# ---------------------------------------------------------------------------
+
+def confidence_band(confidence, cfg):
+    """Mira confidence -> '< 0.80', '0.80 to 0.89' or '>= 0.90' (limits from config)."""
+    low, high = cfg["quality"]["confidence_bands"]
+    return pd.cut(confidence, bins=[-np.inf, low, high, np.inf], right=False,
+                  labels=[f"< {low:.2f}", f"{low:.2f} to {high - 0.01:.2f}", f">= {high:.2f}"])
+
+
+def mira_documents(data, cfg, people=None):
+    """Posted documents Mira worked on, with reviewed / corrected / not-reviewed flags.
+
+    reviewed = a person saw it (mira+human, or mira on a non-e-invoice format).
+    not_reviewed = auto-posted e-invoice: its error rate is unknown.
+    """
+    docs = data["documents"]
+    docs = docs[docs["processed_by"].isin(["mira", "mira+human"]) & docs["posted_at"].notna()].copy()
+    if people is not None:
+        docs = docs[docs["owner_id"].isin(people)]
+    docs["corrected"] = docs["processed_by"] == "mira+human"
+    docs["not_reviewed"] = docs["auto_posted"]
+    docs["reviewed"] = ~docs["not_reviewed"]
+    docs["confidence_band"] = confidence_band(docs["mira_confidence"], cfg).astype(str)
+    return docs
+
+
+def quality_segments(mira_docs, by=("format", "issuer_country", "confidence_band")):
+    """Counts of reviewed, corrected and not-reviewed documents per segment.
+
+    correction_rate = corrected / reviewed, over reviewed documents only. E-invoices get no
+    rate: an accepted e-invoice is always auto-posted, so a reviewed one is always corrected.
+    """
+    table = mira_docs.groupby(list(by), observed=True).agg(
+        reviewed=("reviewed", "sum"),
+        corrected=("corrected", "sum"),
+        not_reviewed=("not_reviewed", "sum"),
+    ).reset_index()
+    table["correction_rate"] = table["corrected"] / table["reviewed"].replace(0, np.nan)
+    if "format" in table:
+        table.loc[table["format"] == "einvoice_xml", "correction_rate"] = np.nan
+    return table
+
+
+REVIEWER_COLUMNS = ["reviewer_finding", "reviewed_by", "reviewed_on"]
+REVIEW_LIST_COLUMNS = ["doc_id", "client_id", "office", "owner_id", "doc_type", "format",
+                       "issuer_country", "received_at", "processed_by", "mira_confidence", "posted_at"]
+
+
+def with_reviewer_columns(docs):
+    """Review list layout: the document columns plus empty columns for reviewer findings."""
+    out = docs[REVIEW_LIST_COLUMNS].copy()
+    for col in REVIEWER_COLUMNS:
+        out[col] = ""
+    return out.sort_values("doc_id").reset_index(drop=True)
+
+
+def review_list_serbian_scans(mira_docs, cfg):
+    """Serbian scans with high confidence that were accepted unchanged and posted."""
+    threshold = cfg["quality"]["auto_post_threshold"]
+    rows = mira_docs[(mira_docs["format"] == "pdf_scan") & (mira_docs["issuer_country"] == "RS")
+                     & (mira_docs["mira_confidence"] >= threshold) & (mira_docs["processed_by"] == "mira")]
+    return with_reviewer_columns(rows)
+
+
+def review_list_low_confidence_einvoices(mira_docs, cfg):
+    """E-invoices auto-posted below the confidence threshold."""
+    threshold = cfg["quality"]["auto_post_threshold"]
+    rows = mira_docs[mira_docs["not_reviewed"] & (mira_docs["mira_confidence"] < threshold)]
+    return with_reviewer_columns(rows)
+
+
+# ---------------------------------------------------------------------------
+# 9. Data checks needed by the core numbers
+# ---------------------------------------------------------------------------
+
+def coverage(data, cfg, month):
+    """Logged vs paid hours per stable-cohort person and month (baseline + month).
+
+    flagged = no time entries, or logged hours below the configured share of paid hours.
+    """
+    months = cfg["baseline_months"] + [month]
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    ts = data["timesheets"]
+    logged = ts[ts["person_id"].isin(people)].groupby(["person_id", "month"])["minutes_raw"].sum() / 60
+    paid = data["payroll"].set_index(["accountant_id", "month"])["paid_h"]
+    rows = []
+    for m in months:
+        for person in people:
+            logged_h = logged.get((person, m), 0.0)
+            paid_h = paid.get((person, m), np.nan)
+            rows.append({"person_id": person, "month": m, "logged_h": logged_h, "paid_h": paid_h,
+                         "flagged": bool(logged_h == 0 or logged_h < cfg["checks"]["coverage_min_share"] * paid_h)})
+    return pd.DataFrame(rows)
+
+
+def carry_over(data, cfg):
+    """Per arrival month: share of in-scope documents not posted in the month they arrived."""
+    docs = data["documents"]
+    docs = docs[docs["doc_type"].isin(cfg["documents"]["types"])
+                & (docs["received_month"] >= cfg["baseline_months"][0])]
+    docs = docs.assign(carried_over=docs["month"] != docs["received_month"])
+    table = docs.groupby("received_month").agg(arrivals=("doc_id", "size"),
+                                                carried_over=("carried_over", "sum"))
+    table["share"] = table["carried_over"] / table["arrivals"]
+    return table.reset_index().rename(columns={"received_month": "month"})
+
+
+# ---------------------------------------------------------------------------
+# 10. Operations view: month over month on Cloud data only
+# ---------------------------------------------------------------------------
+
+def previous_month(month):
+    """'2026-10' -> '2026-09'."""
+    return (pd.Period(month, freq="M") - 1).strftime("%Y-%m")
+
+
+def month_label(month):
+    """'2026-10' -> 'October 2026'."""
+    return pd.Period(month, freq="M").strftime("%B %Y")
+
+
+def operations_cohort(data, cfg, earlier, later):
+    """People employed throughout both months and their in-scope documents in the later month."""
+    people = both_months_cohort(data["staff"], cfg, earlier, later)["accountant_id"]
+    docs = select_documents(data["documents"], people, [later], cfg, scope="all")
+    return people, docs
+
+
+def operations_comparison(data, cfg, month):
+    """Cloud-only minutes per document, month vs the month before (same stopwatch, raw).
+
+    Never crosses the two time apps: the earlier month must be fully on Cloud.
+    """
+    earlier = previous_month(month)
+    first_cloud_month = cfg["time"]["cloud_start"][:7]
+    cloud_months = set(data["cloud"]["month"])
+    if earlier < first_cloud_month or month not in cloud_months:
+        first_later = (pd.Period(first_cloud_month, freq="M") + 1).strftime("%Y-%m")
+        return {"available": False, "message": f"First comparison: {month_label(first_later)}"}
+
+    people = both_months_cohort(data["staff"], cfg, earlier, month)["accountant_id"]
+    cloud = data["cloud"][data["cloud"]["date"] >= cfg["time"]["cloud_start"]]
+    result = {"available": True, "earlier": earlier, "later": month, "cohort_size": len(people)}
+    for name, m in {"earlier": earlier, "later": month}.items():
+        time = select_time(cloud, people, [m], cfg, include_queue=cfg["time"]["include_queue"])
+        docs = select_documents(data["documents"], people, [m], cfg, cfg["documents"]["scope"])
+        result[f"{name}_minutes"] = time["minutes_raw"].sum()
+        result[f"{name}_docs"] = len(docs)
+        result[f"{name}_min_per_doc"] = result[f"{name}_minutes"] / len(docs)
+    result["reduction"] = reduction(result["earlier_min_per_doc"], result["later_min_per_doc"])
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 11. Everything together + command line
+# ---------------------------------------------------------------------------
+
+def compute_all(data, cfg, month=None):
+    """All results for one month as a dict of DataFrames and values."""
+    month = month or cfg["contract_month"]
+    cohort = stable_cohort(data["staff"], cfg, month)
+    pairs = pilot_pairs(data, cfg)
+    gap, gap_pairs = pilot_mean_gap(pairs, cfg, cohort["accountant_id"])
+    offices = kpi_by_office(data, cfg, month)
+    grid = scenario_grid(data, cfg, month)
+    work = workload(data, cfg, month)
+    mira_docs = mira_documents(data, cfg)
+    return {
+        "month": month,
+        "engine_version": ENGINE_VERSION,
+        "headline": {
+            "reduction": offices.loc["Group", "reduction"],
+            "range_low": grid.min().min(),
+            "range_high": grid.max().max(),
+            "baseline_min_per_doc": offices.loc["Group", "baseline_min_per_doc"],
+            "month_min_per_doc": offices.loc["Group", "month_min_per_doc"],
+            "target": cfg["target"]["value"],
+            "target_label": cfg["target"]["label"],
+            "cohort_size": len(cohort),
+        },
+        "offices": offices,
+        "tilen_bridge": tilen_bridge(data, cfg, month),
+        "ivo_bridge": ivo_bridge(data, cfg, month),
+        "scenario_grid": grid,
+        "pilot_calibration": pilot_calibration(pairs, cfg),
+        "pilot_mean_gap": {"minutes": gap, "pairs": gap_pairs},
+        "workload": work,
+        "volume": {
+            "documents_change": change_vs_baseline(work, cfg, month, "documents"),
+            "document_hours_change": change_vs_baseline(work, cfg, month, "document_hours_grid"),
+        },
+        "quality_segments": quality_segments(mira_docs, by=("format", "issuer_country", "owner_office", "confidence_band")),
+        "review_serbian_scans": review_list_serbian_scans(mira_docs, cfg),
+        "review_low_confidence_einvoices": review_list_low_confidence_einvoices(mira_docs, cfg),
+        "coverage": coverage(data, cfg, month),
+        "carry_over": carry_over(data, cfg),
+        "operations": operations_comparison(data, cfg, month),
+    }
+
+
+def to_jsonable(value):
+    """Convert DataFrames and numpy values to plain JSON types (NaN -> null)."""
+    if isinstance(value, pd.DataFrame):
+        frame = value.reset_index() if value.index.name or not isinstance(value.index, pd.RangeIndex) else value
+        frame = frame.astype(object).where(frame.notna(), None)
+        return [to_jsonable(row) for row in frame.to_dict(orient="records")]
+    if isinstance(value, dict):
+        return {str(k): to_jsonable(v) for k, v in value.items()}
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        return None if np.isnan(value) else float(value)
+    if isinstance(value, (np.bool_,)):
+        return bool(value)
+    return value
+
+
+def write_outputs(results, fingerprints, out_dir):
+    """Write results.json plus one CSV per table into out_dir."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    payload = dict(results, input_fingerprints=fingerprints)
+    (out_dir / "results.json").write_text(json.dumps(to_jsonable(payload), indent=2, ensure_ascii=False),
+                                          encoding="utf-8")
+    for name, value in results.items():
+        if isinstance(value, pd.DataFrame):
+            keep_index = not isinstance(value.index, pd.RangeIndex)
+            value.to_csv(out_dir / f"{name}.csv", index=keep_index)
+
+
+def main(argv=None):
+    """Command line: python kpi.py --data data/ --out out/ [--month 2026-09] [--config config.yaml]."""
+    parser = argparse.ArgumentParser(description="Compute the Mira KPI from the raw exports.")
+    parser.add_argument("--data", default="data", help="folder with the six input files")
+    parser.add_argument("--out", default="out", help="folder for results.json and CSV tables")
+    parser.add_argument("--config", default="config.yaml")
+    parser.add_argument("--month", default=None, help="month to report, YYYY-MM (default: contract month)")
+    args = parser.parse_args(argv)
+
+    cfg = load_config(args.config)
+    data = load_all(args.data, cfg)
+    results = compute_all(data, cfg, args.month)
+    write_outputs(results, file_fingerprints(args.data), args.out)
+    h = results["headline"]
+    print(f"{month_label(results['month'])}: reduction {h['reduction']:.2%} "
+          f"(range {h['range_low']:.2%} to {h['range_high']:.2%}), cohort {h['cohort_size']}. "
+          f"Results written to {Path(args.out)}")
+
+
+if __name__ == "__main__":
+    main()

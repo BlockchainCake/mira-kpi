@@ -1,0 +1,19 @@
+code,group,name_local,name_en,valid_from,valid_to,owner
+101,ADV,Svetovanje strankam,Client advisory,2019-01-01,,Finance
+120,ADV,Zaključni računi,Year-end / closing,2019-01-01,,Finance
+209,DOC,Ročni vnos (stari ERP),Manual entry (legacy ERP),2019-01-01,2025-12-31,Finance
+210,DOC,Prejeti računi – zajem,Incoming invoices – capture,2019-01-01,,Finance
+211,DOC,Prejeti računi – knjiženje,Incoming invoices – posting,2019-01-01,,Finance
+212,DOC,Prejeti računi – likvidacija,Incoming invoices – approval routing,2019-01-01,2026-03-31,Finance
+213,DOC,Bančni izpisek – uvoz,Bank statement – import,2019-01-01,,Finance
+214,DOC,Bančni izpisek – zapiranje postavk,Bank statement – line matching,2019-01-01,,Finance
+215,DOC,DDV – priprava obračuna,VAT return preparation,2019-01-01,,Finance
+216,DOC,Reklamacije dobaviteljem,Supplier queries,2019-01-01,,Finance
+217,DOC,Arhiviranje dokumentov,Document archiving,2019-01-01,,Finance
+218,DOC,Popravki knjižb,Posting corrections,2019-01-01,,Finance
+219,SYS,Mira – čakalna vrsta,Mira queue,2026-09-01,,IT (D. Kralj)
+220,OUT,Izdani računi,Outgoing invoices,2019-01-01,,Finance
+301,PAY,Obračun plač,Payroll,2019-01-01,,HR
+401,INT,Interni sestanki,Internal meetings,2019-01-01,,Ops
+402,INT,Izobraževanje,Training,2019-01-01,,Ops
+501,INT,Administracija,Administration,2019-01-01,,Ops
