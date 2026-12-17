@@ -763,20 +763,28 @@ def confidence_band(confidence, cfg):
                   labels=[f"< {low:.2f}", f"{low:.2f} to {high - 0.01:.2f}", f">= {high:.2f}"])
 
 
-def mira_documents(data, cfg, people=None):
+NO_ISSUER = "no issuer (bank line)"
+
+
+def mira_documents(data, cfg, people=None, month=None):
     """Posted documents Mira worked on, with reviewed / corrected / not-reviewed flags.
 
     reviewed = a person saw it (mira+human, or mira on a non-e-invoice format).
     not_reviewed = auto-posted e-invoice: its error rate is unknown.
+    people=None means all staff; month=None means every posted month.
     """
     docs = data["documents"]
     docs = docs[docs["processed_by"].isin(["mira", "mira+human"]) & docs["posted_at"].notna()].copy()
+    if month is not None:
+        docs = docs[docs["month"] == month]
     if people is not None:
         docs = docs[docs["owner_id"].isin(people)]
     docs["corrected"] = docs["processed_by"] == "mira+human"
     docs["not_reviewed"] = docs["auto_posted"]
     docs["reviewed"] = ~docs["not_reviewed"]
     docs["confidence_band"] = confidence_band(docs["mira_confidence"], cfg).astype(str)
+    # bank lines have no issuer country; without a label, grouping would silently drop them
+    docs["issuer_country"] = docs["issuer_country"].fillna(NO_ISSUER)
     return docs
 
 
@@ -1084,9 +1092,9 @@ def operations_sentence(ops):
 
 
 def data_checks(data, cfg, month):
-    """Data checks for the banner: list of {check, status, count, message}.
+    """Data checks for the banner and Page 3: list of {check, status, count, message, what_to_do}.
 
-    Stage 2 covers the checks whose numbers already exist; the rest of 5.9 is added later.
+    Only the 5.9 checks that were built; the cut ones are listed in CUT_CHECKS.
     """
     checks = []
     flagged = coverage(data, cfg, month)
@@ -1097,6 +1105,8 @@ def data_checks(data, cfg, month):
         "count": len(flagged),
         "message": (f"{len(flagged)} cohort person-months ({count_by_month(flagged['month'])}) have no "
                     f"time entries or logged hours below {cfg['checks']['coverage_min_share']:.0%} of paid hours."),
+        "what_to_do": "Ask the office lead whether time was logged elsewhere or not at all. The KPI only "
+                      "sees recorded time; no cause is guessed here.",
     })
     unknown, first_used = new_task_codes(data, month)
     checks.append({
@@ -1106,16 +1116,103 @@ def data_checks(data, cfg, month):
         "message": (f"Codes not in task_codes.csv: {', '.join(map(str, unknown)) or 'none'}. "
                     f"Codes used for the first time in {month_label(month)}: "
                     f"{', '.join(map(str, first_used)) or 'none'}."),
+        "what_to_do": "Confirm with IT what each new code is for and whether it is document work; if so, "
+                      "agree in writing before adding it to time.doc_codes in config.yaml.",
     })
-    low = review_list_low_confidence_einvoices(mira_documents(data, cfg), cfg)
+    low = review_list_low_confidence_einvoices(mira_documents(data, cfg, month=month), cfg)
     checks.append({
         "check": "Low-confidence auto-posting",
         "status": "warning" if len(low) else "ok",
         "count": len(low),
         "message": (f"{len(low)} e-invoices were auto-posted below "
                     f"{cfg['quality']['auto_post_threshold']:.2f} confidence."),
+        "what_to_do": "Have a reviewer check the list on 'Where Mira needs a human' (download button).",
     })
     return checks
+
+
+CUT_CHECKS = [
+    ("Grid entries in Cloud", "the share of Cloud entries that are exact multiples of 15 minutes rises above 20%"),
+    ("Overlapping sources", "the same person and day appear in both v3 and Cloud outside the known Zagreb pilot"),
+    ("Carry-over warning", "the share of a month's arrivals not posted in that month is well above the rolling "
+                           "norm (the shares are computed and shown; only the automatic warning is cut)"),
+    ("Possible duplicates", "queue notes mention duplicates, or the same client, type and timestamp appear "
+                            "twice"),
+]
+
+
+def data_check_table(checks, restatement_list, fingerprints):
+    """All built checks as one table for Page 3: the checks above, plus unmatched people,
+    restatement and source fingerprints (BUILD_PLAN 5.9)."""
+    rows = [dict(c) for c in checks]
+    rows.insert(0, {
+        "check": "Unmatched people", "status": "ok", "count": 0,
+        "message": "Every Cloud email and v3 user code matches accountants.csv.",
+        "what_to_do": "Nothing. An unmatched person is an error: the month cannot be published until an "
+                      "updated accountants.csv is uploaded.",
+    })
+    months = sorted({c["month"] for c in restatement_list})
+    rows.append({
+        "check": "Restatement", "status": "warning" if months else "ok", "count": len(months),
+        "message": (f"The current files change {len(restatement_list)} locked figures of "
+                    f"{', '.join(month_label(m) for m in months)}." if months
+                    else "The current files reproduce every published month."),
+        "what_to_do": ("Compare old and new values (table at the top of the page) and agree with Loop "
+                       "whether the published month is restated." if months else "Nothing."),
+    })
+    rows.append({
+        "check": "Source fingerprints", "status": "info", "count": len(fingerprints),
+        "message": "SHA-256 of each input file is listed below.",
+        "what_to_do": "An auditor compares them with reported/YYYY-MM/fingerprints.json.",
+    })
+    return pd.DataFrame(rows)
+
+
+def fingerprint_table(fingerprints, reported_dir):
+    """SHA-256 of each input file in use, and whether it equals the copy locked with the latest published month."""
+    month, inputs = last_published_inputs(reported_dir)
+    locked = json.loads((Path(reported_dir) / month / "fingerprints.json").read_text()) if month else {}
+    rows = []
+    for name, digest in fingerprints.items():
+        if name not in locked:
+            same = "not locked"
+        else:
+            same = "same" if locked[name] == digest else "different"
+        rows.append({"file": name, "sha256": digest, f"vs locked {month or '-'}": same})
+    return pd.DataFrame(rows)
+
+
+def safeguards(data, cfg, month):
+    """The two proposed safeguards with the evidence behind them (counts, no e-invoice rate)."""
+    threshold = cfg["quality"]["auto_post_threshold"]
+    cohort = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    scans = mira_documents(data, cfg, people=cohort, month=month)
+    scans = scans[(scans["format"] == "pdf_scan") & (scans["mira_confidence"] >= threshold) & scans["reviewed"]]
+    serbian = scans[scans["issuer_country"] == "RS"]
+    others = scans[scans["issuer_country"] != "RS"]
+    einvoices = mira_documents(data, cfg, month=month)
+    einvoices = einvoices[einvoices["format"] == "einvoice_xml"]
+    low = einvoices[einvoices["mira_confidence"] < threshold]
+    high = einvoices[einvoices["mira_confidence"] >= threshold]
+    return [
+        {"safeguard": "Always have a person check Serbian scans",
+         "evidence": (f"Scans with Mira confidence {threshold:.2f} or higher, {len(cohort)} accountants: "
+                      f"{int(serbian['corrected'].sum())} of {len(serbian)} Serbian scans were corrected "
+                      f"({serbian['corrected'].mean():.0%}), against {int(others['corrected'].sum())} of "
+                      f"{len(others)} scans from other countries ({others['corrected'].mean():.0%}). "
+                      f"High confidence does not mean correct for Serbian scans."),
+         "serbian_corrected": int(serbian["corrected"].sum()), "serbian_reviewed": len(serbian),
+         "other_corrected": int(others["corrected"].sum()), "other_reviewed": len(others)},
+        {"safeguard": f"No auto-posting of e-invoices below {threshold:.2f} confidence",
+         "evidence": (f"E-invoices below {threshold:.2f}, all staff: {int(low['corrected'].sum())} were "
+                      f"corrected by a person and {int(low['not_reviewed'].sum())} were posted without "
+                      f"anyone opening them. At {threshold:.2f} or higher: {int(high['corrected'].sum())} "
+                      f"corrected, {int(high['not_reviewed'].sum())} posted unopened. Counts only: an "
+                      f"accepted e-invoice is always auto-posted, so a correction rate would be 100% by "
+                      f"construction."),
+         "low_corrected": int(low["corrected"].sum()), "low_not_reviewed": int(low["not_reviewed"].sum()),
+         "high_corrected": int(high["corrected"].sum()), "high_not_reviewed": int(high["not_reviewed"].sum())},
+    ]
 
 
 CONFIG_MEANINGS = {
@@ -1144,9 +1241,9 @@ CONFIG_MEANINGS = {
     "target.label": "Label of the target line.",
     "quality.confidence_bands": "Limits of Mira's confidence bands.",
     "quality.auto_post_threshold": "Confidence below which an auto-posted e-invoice is flagged.",
-    "checks.grid_share_max": "Warn if more Cloud entries than this are exact multiples of 15 minutes.",
+    "checks.grid_share_max": "Reserved for the grid-entries check (not built in this version).",
     "checks.coverage_min_share": "Warn if a person's logged hours are below this share of paid hours.",
-    "checks.carry_over_margin": "Warn if carry-over exceeds its usual level by more than this.",
+    "checks.carry_over_margin": "Reserved for the carry-over warning (not built in this version).",
 }
 
 
@@ -1445,7 +1542,8 @@ def compute_all(data, cfg, month=None):
     offices = kpi_by_office(data, cfg, month)
     grid = scenario_grid(data, cfg, month)
     work = workload(data, cfg, month)
-    mira_docs = mira_documents(data, cfg)
+    mira_docs = mira_documents(data, cfg, month=month)
+    mira_docs_cohort = mira_documents(data, cfg, people=cohort["accountant_id"], month=month)
     ivo = ivo_bridge(data, cfg, month)
     panel = workload_panel(work, cfg, month, len(cohort))
     reduction_value = offices.loc["Group", "reduction"]
@@ -1485,7 +1583,13 @@ def compute_all(data, cfg, month=None):
             "document_hours_change": change_vs_baseline(work, cfg, month, "document_hours_grid"),
         },
         "quality_segments": quality_segments(mira_docs, by=("format", "issuer_country", "owner_office", "confidence_band")),
+        "quality_all_staff": quality_segments(mira_docs),
+        "quality_cohort": quality_segments(mira_docs_cohort),
+        "quality_by_office": quality_segments(mira_docs, by=("owner_office", "format")),
+        "safeguards": safeguards(data, cfg, month),
         "review_serbian_scans": review_list_serbian_scans(mira_docs, cfg),
+        "review_serbian_scans_cohort_owned": int(review_list_serbian_scans(mira_docs, cfg)["owner_id"]
+                                                 .isin(cohort["accountant_id"]).sum()),
         "review_low_confidence_einvoices": review_list_low_confidence_einvoices(mira_docs, cfg),
         "coverage": coverage(data, cfg, month),
         "carry_over": carry_over(data, cfg),

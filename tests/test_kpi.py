@@ -431,3 +431,41 @@ def test_export_files(data, cfg):
     assert "results.json" in files and "cross_checks.csv" in files and "tilen_bridge.csv" in files
     names = kpi.zipfile.ZipFile(io.BytesIO(kpi.csv_zip(files))).namelist()
     assert set(names) == {n for n in files if n.endswith(".csv")}
+
+
+# --- Stages 5 and 6: Page 2 (where Mira needs a human) and Page 3 (data checks) ---------------
+
+def test_safeguard_evidence(data, cfg):
+    scans, einvoices = kpi.safeguards(data, cfg, SEPT)
+    assert (scans["serbian_corrected"], scans["serbian_reviewed"]) == (220, 318)
+    assert (scans["other_corrected"], scans["other_reviewed"]) == (13, 216)
+    assert (einvoices["low_corrected"], einvoices["low_not_reviewed"]) == (72, 164)
+    assert (einvoices["high_corrected"], einvoices["high_not_reviewed"]) == (9, 660)
+    assert "rate would be 100% by construction" in einvoices["evidence"]
+
+
+def test_quality_keeps_bank_lines_and_month(data, cfg):
+    segments = kpi.quality_segments(kpi.mira_documents(data, cfg, month=SEPT))
+    bank = segments[segments["format"] == "bank_xml"]
+    assert bank["reviewed"].sum() == 4_667          # bank lines have no issuer; must not be dropped
+    assert bank["correction_rate"].notna().all()    # bank lines keep their rates
+    assert len(kpi.mira_documents(data, cfg, month="2026-08")) == 0   # Mira went live in September
+
+
+def test_data_check_table(data, cfg):
+    fingerprints = kpi.file_fingerprints(ROOT / "data")
+    table = kpi.data_check_table(kpi.data_checks(data, cfg, SEPT), [], fingerprints).set_index("check")
+    assert list(table.index) == ["Unmatched people", "Coverage", "New task codes",
+                                 "Low-confidence auto-posting", "Restatement", "Source fingerprints"]
+    assert table["what_to_do"].str.len().gt(0).all()
+    assert table.loc["Restatement", "status"] == "ok"
+    changed = [{"month": SEPT, "figure": "Headline reduction", "published": 0.1179, "recomputed": 0.117}]
+    table = kpi.data_check_table(kpi.data_checks(data, cfg, SEPT), changed, fingerprints).set_index("check")
+    assert table.loc["Restatement", "status"] == "warning"
+    assert len(kpi.CUT_CHECKS) == 4
+
+
+def test_fingerprint_table_matches_lock():
+    table = kpi.fingerprint_table(kpi.file_fingerprints(ROOT / "data"), ROOT / "reported")
+    assert len(table) == 6
+    assert (table["vs locked 2026-09"] == "same").all()

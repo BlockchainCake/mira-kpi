@@ -43,6 +43,11 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Ivo bridge I4 corrected (user-agreed): all recorded time, every task code, Cloud rounded up to 15 min like v3 (19.2323 -> 18.0337, 6.23%); the earlier I4 compared raw Cloud with rounded v3 (27.2%), the same trap as the slide. I5 = codes 210-219 on the same grid (= T2).
 - reported/2026-09/ was regenerated after the I4 correction (user decision): September had not been published to the client, so this is a build-time correction, not a restatement. Its manifest names the commit with the corrected engine.
 
+- Page 2 quality figures are for the selected month (documents posted in it); a selector switches between all staff and the KPI cohort. Safeguard evidence uses the cohort for Serbian scans (220/318 vs 13/216) and all staff for e-invoices (72/164, 9/660), as in section 7.
+- Page 2 table: one row per format and issuer, one column per confidence band; cells show counts ("234 of 340 corrected (69%)"), e-invoices counts only ("2 corrected · 94 not reviewed"), so small samples stay visible.
+- Bank lines have no issuer country; they are labelled "no issuer (bank line)" so grouping does not silently drop them (4,667 Mira-handled bank lines in September keep their rates).
+- Page 3 shows each built 5.9 check with status (icon + word, never colour alone), count, finding and what to do; plus flagged person-months, carry-over shares, pilot calibration and fingerprints compared with the latest locked month.
+
 ## Interpretations (each confirmed by matching a section 7 value)
 - T3 human-touch: auto-posted e-invoices (`einvoice_xml` + `mira`) removed from the denominator; time unchanged.
 - Ivo I0: all-staff paid hours x 60 / all incoming invoices not auto-posted (any owner); I1 cohort; I2 + bank lines; I3 + auto-posted.
@@ -58,6 +63,7 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Carry-over: arrivals by `received_at` month, in-scope types only, all owners; "not booked" = not posted in the arrival month.
 
 ## Deferred / flags
+- Stage 7 cut (user decision). Section 5.9 checks NOT built: grid entries in Cloud (>20% exact multiples of 15 min), overlapping sources (v3 and Cloud on the same person-day outside the pilot), carry-over warning against the rolling norm (shares are computed and shown; only the automatic warning is missing), possible duplicates (queue notes; same client/type/timestamp). Built: unmatched people (error), new task codes, coverage, low-confidence auto-posting, source fingerprints, restatement. `checks.grid_share_max` and `checks.carry_over_margin` stay in config.yaml, marked as reserved.
 - Uploads write to data/ and reported/, so month locking assumes the app runs locally. On a hosted service with temporary storage (e.g. Streamlit Community Cloud), uploads and locked months would be lost on restart.
 - Page 1 banner currently uses two checks (coverage: 7 person-months; low-confidence auto-posting: 164). The rest of 5.9 is added in stages 3 and 7.
 - Synthetic October fixture is a deterministic generator (tests/fixtures/october.py) that builds the full upload files from the bundled data plus a shifted copy of September, instead of committing ~5 MB of CSVs. `python tests/fixtures/october.py --variant ok --out october_upload/` writes files to try the upload in the app.

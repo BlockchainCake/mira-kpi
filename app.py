@@ -284,6 +284,154 @@ def page_this_month(results):
 
 
 # ---------------------------------------------------------------------------
+# Page 2: Where Mira needs a human
+# ---------------------------------------------------------------------------
+
+BANDS = ["< 0.80", "0.80 to 0.89", ">= 0.90"]
+
+
+def quality_cell(row):
+    """One table cell: counts for e-invoices (no rate), 'corrected of reviewed (rate)' otherwise."""
+    if row["format"] == "einvoice_xml":
+        return f"{int(row['corrected'])} corrected · {int(row['not_reviewed'])} not reviewed"
+    return f"{int(row['corrected'])} of {int(row['reviewed'])} corrected ({row['correction_rate']:.0%})"
+
+
+def quality_matrix(segments):
+    """Segments reshaped for reading: one row per format and issuer, one column per confidence band."""
+    cells = segments.assign(cell=segments.apply(quality_cell, axis=1))
+    table = cells.pivot(index=["format", "issuer_country"], columns="confidence_band", values="cell")
+    table = table.reindex(columns=[b for b in BANDS if b in table.columns]).fillna("–")
+    table.index.names = ["Format", "Issuer country"]
+    return table.rename(columns=lambda b: f"Mira confidence {b}")
+
+
+def show_safeguards(results):
+    """The two proposed safeguards, clearly marked as not agreed, with their evidence."""
+    st.subheader("Safeguards")
+    for item in results["safeguards"]:
+        with st.container(border=True):
+            st.markdown(f"**Proposed, not yet agreed:** {item['safeguard']}")
+            st.markdown(item["evidence"])
+
+
+def show_review_lists(results):
+    """Download buttons for the two review lists, with empty columns for reviewer findings."""
+    st.subheader("Review lists")
+    scans, einvoices = results["review_serbian_scans"], results["review_low_confidence_einvoices"]
+    cohort_owned = results["review_serbian_scans_cohort_owned"]
+    left, right = st.columns(2)
+    with left:
+        st.markdown(f"**{len(scans)} Serbian scans** with Mira confidence 0.90 or higher, accepted "
+                    f"unchanged and posted (all staff; {cohort_owned} owned by the "
+                    f"{results['headline']['cohort_size']} accountants).")
+        st.download_button("Download Serbian scans (CSV)", scans.to_csv(index=False),
+                           file_name=f"review_serbian_scans_{results['month']}.csv", mime="text/csv")
+    with right:
+        st.markdown(f"**{len(einvoices)} e-invoices** auto-posted below 0.90 confidence (all staff), "
+                    f"never opened by a person.")
+        st.download_button("Download e-invoices (CSV)", einvoices.to_csv(index=False),
+                           file_name=f"review_einvoices_{results['month']}.csv", mime="text/csv")
+    st.caption("Each list has empty columns for the reviewer: finding, reviewed by, reviewed on.")
+
+
+def page_mira_needs_human(results):
+    """Page 2: where Mira's proposals needed a person, for the Belgrade lead and the COO."""
+    st.header(f"Where Mira needs a human: {kpi.month_label(results['month'])}")
+    st.markdown(
+        "- **Reviewed:** a person saw Mira's proposal (all formats except auto-posted e-invoices).\n"
+        "- **Corrected:** the person changed Mira's proposal. Correction rate = corrected ÷ reviewed.\n"
+        "- **Not reviewed:** e-invoices Mira posted without anyone opening them. Their error rate is "
+        "unknown, so it is never shown as a correction rate.")
+    who = st.radio("Documents of", ["All staff", f"The {results['headline']['cohort_size']} accountants (KPI cohort)"],
+                   horizontal=True)
+    segments = results["quality_all_staff"] if who == "All staff" else results["quality_cohort"]
+    st.subheader("Correction rate by format, issuer country and Mira confidence")
+    st.table(quality_matrix(segments))
+    st.caption("E-invoices are counts only: an e-invoice that someone opened and accepted is auto-posted "
+               "by definition, so every reviewed e-invoice is a corrected one and a rate would be 100% "
+               "by construction. Scans and PDFs keep their rates. Small counts give unstable rates.")
+    st.subheader("By office (all staff)")
+    office = results["quality_by_office"]
+    st.table(pd.DataFrame({
+        "Office": [office_name(c) for c in office["owner_office"]],
+        "Format": office["format"],
+        "Reviewed": office["reviewed"].astype(int),
+        "Corrected": office["corrected"].astype(int),
+        "Correction rate": ["–" if pd.isna(v) else f"{v:.0%}" for v in office["correction_rate"]],
+        "Not reviewed (auto-posted)": office["not_reviewed"].astype(int),
+    }).set_index(["Office", "Format"]))
+    st.divider()
+    show_safeguards(results)
+    st.divider()
+    show_review_lists(results)
+
+
+# ---------------------------------------------------------------------------
+# Page 3: Data checks
+# ---------------------------------------------------------------------------
+
+STATUS_LABELS = {"ok": "✅ ok", "warning": "⚠️ warning", "error": "⛔ error", "info": "ℹ️ info"}
+
+
+def page_data_checks(results, restatement_list, folder):
+    """Page 3: every built data check with status and what to do, pilot calibration, fingerprints."""
+    st.header(f"Data checks: {kpi.month_label(results['month'])}")
+    fingerprints = kpi.file_fingerprints(folder)
+    checks = kpi.data_check_table(results["data_checks"], restatement_list, fingerprints)
+    st.table(pd.DataFrame({
+        "Check": checks["check"],
+        "Status": [STATUS_LABELS.get(s, s) for s in checks["status"]],
+        "Count": checks["count"],
+        "Finding": checks["message"],
+        "What to do": checks["what_to_do"],
+    }).set_index("Check"))
+    st.caption("Errors block publication (missing or renamed columns, unparseable values, duplicate IDs, "
+               "unknown people, inconsistent periods); this page is only reached with files that passed. "
+               "Warnings do not block.")
+    with st.expander("Checks from the method that are not built in this version"):
+        for name, trigger in kpi.CUT_CHECKS:
+            st.markdown(f"- **{name}:** would warn when {trigger}.")
+
+    st.subheader("Coverage: flagged person-months")
+    flagged = results["coverage"][results["coverage"]["flagged"]]
+    st.table(pd.DataFrame({
+        "Person": flagged["person_id"],
+        "Month": [kpi.month_label(m) for m in flagged["month"]],
+        "Logged hours": [f"{v:.1f}" for v in flagged["logged_h"]],
+        "Paid hours": [f"{v:.1f}" for v in flagged["paid_h"]],
+    }).set_index("Person"))
+    st.caption("The page reports the flag without guessing a cause.")
+
+    st.subheader("Carry-over: arrivals not posted in their month")
+    carry = results["carry_over"]
+    st.table(pd.DataFrame({
+        "Arrival month": [kpi.month_label(m) for m in carry["month"]],
+        "Arrivals": [f"{n:,}" for n in carry["arrivals"]],
+        "Not posted that month": [f"{n:,}" for n in carry["carried_over"]],
+        "Share": [f"{v:.0%}" for v in carry["share"]],
+    }).set_index("Arrival month"))
+    st.caption("Shown for reference; the automatic carry-over warning is not built in this version.")
+
+    st.subheader("Zagreb pilot calibration (18 to 28 August 2026)")
+    pilot = results["pilot_calibration"]
+    st.table(pd.DataFrame({
+        "Codes": pilot["codes"],
+        "Matched pairs": pilot["pairs"],
+        "Fit 'v3 = Cloud rounded up to 15 min'": pilot["fit_grid_rule"],
+        "v3 minutes": [f"{v:,.0f}" for v in pilot["v3_minutes"]],
+        "Cloud minutes": [f"{v:,.2f}" for v in pilot["cloud_minutes"]],
+    }).set_index("Codes"))
+    gap = results["pilot_mean_gap"]
+    st.caption(f"Pairs: same person, date, client and task code in both apps, keys that appear once on "
+               f"each side. Pilot mean gap (document codes, the {results['headline']['cohort_size']} "
+               f"accountants): {gap['minutes']:.4f} minutes over {gap['pairs']} pairs.")
+
+    st.subheader("Source file fingerprints (SHA-256)")
+    st.dataframe(kpi.fingerprint_table(fingerprints, REPORTED_DIR), hide_index=True, width="stretch")
+
+
+# ---------------------------------------------------------------------------
 # Page 4: How it's calculated
 # ---------------------------------------------------------------------------
 
@@ -491,15 +639,17 @@ def main():
 
     show_upload_outcome()
     show_source_status(source)
-    show_restatements(load_restatements(source["folder"], key, published))
+    show_restatements(load_restatements(source["folder"], key, published))  # cached, shown on every page
+    restatement_list = load_restatements(source["folder"], key, published)
     results = load_results(source["folder"], key, month)
     if page == "This month":
         page_this_month(results)
-    elif page == "How it's calculated":
-        page_how_calculated(results, source["folder"])
+    elif page == "Where Mira needs a human":
+        page_mira_needs_human(results)
+    elif page == "Data checks":
+        page_data_checks(results, restatement_list, source["folder"])
     else:
-        st.header(page)
-        st.info("This page is coming in a later build stage.")
+        page_how_calculated(results, source["folder"])
 
 
 main()
