@@ -295,8 +295,9 @@ def test_trend(data, cfg):
     assert list(table.index) == ["2026-06", "2026-07", "2026-08", SEPT]
     # September on the agreed measure equals T2's month value
     assert table.loc[SEPT, "agreed_min_per_doc"] == pytest.approx(57_750 / 7_926)
-    # the Cloud-only series starts at Cloud go-live
-    assert table["cloud_raw_min_per_doc"].notna().tolist() == [False, False, False, True]
+    # raw Cloud minutes never appear next to the v3 baseline
+    assert not any("raw" in column for column in table.columns)
+    assert table["source"].tolist() == ["v3", "v3", "v3", "Cloud, rounded up to 15 min"]
     assert table["baseline_min_per_doc"].iloc[0] == pytest.approx(8.2598, abs=1e-4)
 
 

@@ -713,10 +713,11 @@ def available_months(data, cfg):
 
 
 def trend(data, cfg, month):
-    """Minutes per document by month, for the trend chart (stable cohort of the selected month).
+    """Minutes per document by month on the agreed measure, for the Page 1 trend chart.
 
-    agreed_min_per_doc: the agreed measure (v3 in baseline months, Cloud rounded up afterwards).
-    cloud_raw_min_per_doc: same stopwatch, Cloud raw minutes, from Cloud go-live onwards.
+    v3 in baseline months, Cloud rounded up to 15 min afterwards; stable cohort of the selected month.
+    Raw Cloud minutes are deliberately not included: next to the v3 baseline they invite the
+    raw-vs-rounded comparison that overstated the slide. They belong only in the operations view.
     """
     options = measure_options(cfg)
     people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
@@ -735,7 +736,6 @@ def trend(data, cfg, month):
             "source": "Cloud, rounded up to 15 min" if on_cloud else "v3",
             "documents": docs,
             "agreed_min_per_doc": time[minutes_col].sum() / docs,
-            "cloud_raw_min_per_doc": time["minutes_raw"].sum() / docs if on_cloud else np.nan,
             "baseline_min_per_doc": baseline,
         })
     return pd.DataFrame(rows)

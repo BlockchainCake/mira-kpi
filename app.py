@@ -123,7 +123,7 @@ def show_headline(results):
 
 
 def trend_chart(trend):
-    """Minutes per document by month: agreed measure, same-stopwatch Cloud series, baseline average."""
+    """Minutes per document by month on the agreed measure, with the summer baseline average."""
     months = [kpi.month_label(m) for m in trend["month"]]
     fig = go.Figure()
     fig.add_trace(go.Scatter(
@@ -131,12 +131,6 @@ def trend_chart(trend):
         line=dict(color=BLUE, width=2), marker=dict(size=9),
         customdata=trend["source"],
         hovertemplate="%{x}<br>%{y:.2f} min per document<br>Time source: %{customdata}<extra>Agreed measure</extra>",
-    ))
-    fig.add_trace(go.Scatter(
-        x=months, y=trend["cloud_raw_min_per_doc"], mode="lines+markers",
-        name="Same stopwatch (Cloud only, raw minutes)", line=dict(color=ORANGE, width=2),
-        marker=dict(size=9, symbol="diamond"),
-        hovertemplate="%{x}<br>%{y:.2f} min per document<extra>Cloud only, raw</extra>",
     ))
     fig.add_trace(go.Scatter(
         x=months, y=trend["baseline_min_per_doc"], mode="lines", name="Summer baseline (Jun–Aug average)",
@@ -156,8 +150,8 @@ def show_trend(results):
     st.subheader("Minutes per document by month")
     st.plotly_chart(trend_chart(results["trend"]), width="stretch")
     st.caption("June to August come from the old time app (v3); from September Cloud entries are "
-               "rounded up to 15 minutes so both periods use the same stopwatch. The orange series is "
-               "Cloud only, with no rounding, for month-over-month comparison.")
+               "rounded up to 15 minutes so both periods use the same stopwatch. Raw Cloud minutes "
+               "are compared only with other Cloud months, in the month-over-month view below.")
     ops = results["operations"]
     if ops["available"]:
         st.info(f"Month over month ({kpi.month_label(ops['later'])} vs {kpi.month_label(ops['earlier'])}, "

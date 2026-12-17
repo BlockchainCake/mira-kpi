@@ -14,7 +14,7 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 
 - app.py does no arithmetic: comparisons ("below target", "rose/fell") and sentences built from numbers live in kpi.py (`headline_sentence`, `workload_sentence`); app.py only formats.
 - Workload panel: every column header carries its population ("38 accountants" / "all staff"); no ratio mixes them; a one-line note under the panel explains why (`WORKLOAD_POPULATION_NOTE`).
-- Trend chart: both series use the selected month's stable cohort; the Cloud-only series starts at Cloud go-live. The month-over-month number itself comes from `operations_comparison` (both-months cohort).
+- Trend chart shows the agreed measure only (stable cohort of the selected month). Raw Cloud minutes are never plotted next to the v3 baseline (that raw-vs-rounded comparison is how the slide's 31.4% overstated); they appear only in the month-over-month view against other Cloud months (`operations_comparison`, both-months cohort).
 - Month selector lists the contract month plus later months that have Cloud entries (`available_months`); on bundled data only September 2026.
 - Payroll view shows I0 (all staff) and I3 (38 accountants), each labelled with its population.
 - Charts use the dataviz reference palette (blue / aqua / orange slots, gray for reference lines); light theme forced in `.streamlit/config.toml`; Streamlit usage statistics off (local by default).
