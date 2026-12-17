@@ -9,17 +9,19 @@ Command line:
 
 import argparse
 import hashlib
+import io
 import json
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import yaml
 
-ENGINE_VERSION = "0.3.0"
+ENGINE_VERSION = "0.4.0"
 
 INPUT_FILES = [
     "timesheets_v3.csv",
@@ -353,13 +355,58 @@ def bridge_row(step, description, table):
     }
 
 
+TILEN_WHY = {
+    "T0": "The draft board-slide method: only codes 210-218, Cloud minutes as logged, all posted "
+          "documents. This is the number on the board slide.",
+    "T1": "Adds code 219, the Mira queue created on 1 September. Checking Mira's proposals is document "
+          "work; leaving it out makes September look faster than it was.",
+    "T2": "Rounds each Cloud entry up to 15 minutes, as v3 entries were. In the Zagreb pilot, {fit} of "
+          "{pairs} matched entries fit 'v3 = Cloud rounded up to 15 min', so raw Cloud minutes are not "
+          "comparable with the summer baseline. This is the agreed measure.",
+    "T3": "A definition choice, not a correction: counts only documents a person handled, so auto-posted "
+          "e-invoices drop out of September. Shown so both parties see its effect; the agreed measure "
+          "keeps all posted documents.",
+}
+
+IVO_WHY = {
+    "I0": "Ivo's original view: paid hours of all staff divided by incoming invoices a person touched. "
+          "September looks worse because paid hours rose while bank lines and auto-posted e-invoices "
+          "are not counted.",
+    "I1": "Keeps only the cohort accountants. Team leads, payroll specialists, joiners and leavers do "
+          "not process these documents in the same way.",
+    "I2": "Adds bank lines. They are in Mira's scope and a large share of the accountants' document work.",
+    "I3": "Adds auto-posted e-invoices. They are processed documents even though no one opened them. "
+          "This is payroll per document.",
+    "I4": "Replaces paid hours (all work) with time recorded on document codes 210-219. September Cloud "
+          "minutes are still raw, so the two periods use different stopwatches.",
+    "I5": "Rounds each Cloud entry up to 15 minutes, as in step T2. Both bridges land on the same "
+          "agreed measure.",
+}
+
+
+def add_step_changes(bridge, why):
+    """Add the plain-language reason for each step and its change vs the previous step."""
+    bridge = bridge.copy()
+    bridge["why"] = bridge["step"].map(why)
+    bridge["change_vs_previous"] = bridge["reduction"].diff()
+    return bridge
+
+
+def pilot_fit_text(data, cfg):
+    """Numbers quoted in the T2 sentence: matched pairs that fit the grid rule, all codes."""
+    calibration = pilot_calibration(pilot_pairs(data, cfg), cfg).iloc[0]
+    return {"fit": int(calibration["fit_grid_rule"]), "pairs": int(calibration["pairs"])}
+
+
 def tilen_bridge(data, cfg, month):
     """From Tilen's 31.4% to the agreed measure, one rule change at a time."""
     rows = []
     for step, description, options in TILEN_STEPS:
         table = kpi_by_office(data, cfg, month, **options)
         rows.append(bridge_row(step, description, table))
-    return pd.DataFrame(rows)
+    numbers = pilot_fit_text(data, cfg)
+    why = {step: text.format(**numbers) for step, text in TILEN_WHY.items()}
+    return add_step_changes(pd.DataFrame(rows), why)
 
 
 def payroll_per_doc(data, cfg, month, people, doc_types, include_auto_posted):
@@ -411,7 +458,7 @@ def ivo_bridge(data, cfg, month):
     ]
     for step, description, options in recorded:
         rows.append(bridge_row(step, description, kpi_by_office(data, cfg, month, **options)))
-    return pd.DataFrame(rows)
+    return add_step_changes(pd.DataFrame(rows), IVO_WHY)
 
 
 # ---------------------------------------------------------------------------
@@ -493,6 +540,153 @@ def scenario_grid(data, cfg, month):
                 data, cfg, month, include_queue=True, queue_filter=queue_filter, **options)
     grid.index.name = "queue_219"
     return grid
+
+
+# ---------------------------------------------------------------------------
+# 6b. Cross-checks (shown, not in the headline range; BUILD_PLAN 5.5)
+# ---------------------------------------------------------------------------
+
+def cross_check_pilot_ratio(data, cfg, month):
+    """Scale the v3 baseline by the pilot's Cloud/v3 ratio; compare with raw Cloud codes 210-219.
+
+    Ratio = Cloud minutes / v3 minutes on codes 210-218, all staff of the pilot office in the
+    pilot window, all entries (not matched pairs).
+    """
+    pilot = cfg["pilot"]
+    totals = []
+    for entries in (data["cloud"], data["v3"]):
+        window = entries[(entries["office"] == pilot["office"])
+                         & (entries["date"] >= pilot["start"]) & (entries["date"] <= pilot["end"])
+                         & entries["task_code"].isin(cfg["time"]["doc_codes"])]
+        totals.append(window["minutes_raw"].sum())
+    cloud_minutes, v3_minutes = totals
+    ratio = cloud_minutes / v3_minutes
+    t0 = kpi_by_office(data, cfg, month, include_queue=False, stopwatch="raw").loc["Group"]
+    raw = kpi_by_office(data, cfg, month, include_queue=True, stopwatch="raw").loc["Group"]
+    baseline = t0["baseline_min_per_doc"] * ratio
+    return {"baseline_min_per_doc": baseline, "month_min_per_doc": raw["month_min_per_doc"],
+            "reduction": reduction(baseline, raw["month_min_per_doc"]),
+            "pilot_cloud_minutes": cloud_minutes, "pilot_v3_minutes": v3_minutes, "ratio": ratio}
+
+
+def minutes_by_work_type(time, cfg):
+    """Grid minutes split into invoice work, bank work and common work (other codes 210-219)."""
+    invoice = time.loc[time["task_code"].isin(cfg["cross_checks"]["invoice_codes"]), "minutes_grid"].sum()
+    bank = time.loc[time["task_code"].isin(cfg["cross_checks"]["bank_codes"]), "minutes_grid"].sum()
+    return {"invoice": invoice, "bank": bank, "common": time["minutes_grid"].sum() - invoice - bank}
+
+
+def cross_check_summer_mix(data, cfg, month):
+    """September minutes per document if September had summer's invoice/bank-line mix (grid, 210-219).
+
+    Mix-adjusted = summer invoice share x Sept invoice rate + summer bank share x Sept bank rate
+    + Sept common minutes per document.
+    """
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    split = {}
+    for name, months in {"baseline": cfg["baseline_months"], "month": [month]}.items():
+        time = select_time(data["timesheets"], people, months, cfg, include_queue=True)
+        docs = select_documents(data["documents"], people, months, cfg, scope="all")
+        split[name] = {
+            "minutes": minutes_by_work_type(time, cfg),
+            "invoices": int((docs["doc_type"] == "incoming_invoice").sum()),
+            "bank_lines": int((docs["doc_type"] == "bank_line").sum()),
+            "documents": len(docs),
+        }
+    summer, sept = split["baseline"], split["month"]
+    adjusted = (summer["invoices"] / summer["documents"] * sept["minutes"]["invoice"] / sept["invoices"]
+                + summer["bank_lines"] / summer["documents"] * sept["minutes"]["bank"] / sept["bank_lines"]
+                + sept["minutes"]["common"] / sept["documents"])
+    baseline = kpi_by_office(data, cfg, month).loc["Group", "baseline_min_per_doc"]
+    return {"baseline_min_per_doc": baseline, "month_min_per_doc": adjusted,
+            "reduction": reduction(baseline, adjusted), "split": split}
+
+
+def cross_check_short_baseline(data, cfg, month):
+    """The agreed measure with a June-July baseline only."""
+    short_cfg = dict(cfg, baseline_months=cfg["cross_checks"]["short_baseline_months"])
+    group = kpi_by_office(data, short_cfg, month).loc["Group"]
+    return {"baseline_min_per_doc": group["baseline_min_per_doc"],
+            "month_min_per_doc": group["month_min_per_doc"], "reduction": group["reduction"]}
+
+
+def cross_check_arrival_date(data, cfg, month):
+    """The agreed measure with documents counted by arrival month, including not-yet-posted ones."""
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    docs = data["documents"]
+    docs = docs[docs["owner_id"].isin(people) & docs["doc_type"].isin(cfg["documents"]["types"])]
+    group = kpi_by_office(data, cfg, month).loc["Group"]
+    baseline_docs = int(docs["received_month"].isin(cfg["baseline_months"]).sum())
+    month_docs = int((docs["received_month"] == month).sum())
+    baseline = group["baseline_minutes"] / baseline_docs
+    month_value = group["month_minutes"] / month_docs
+    return {"baseline_min_per_doc": baseline, "month_min_per_doc": month_value,
+            "reduction": reduction(baseline, month_value),
+            "baseline_docs": baseline_docs, "month_docs": month_docs}
+
+
+def cross_check_payroll_per_doc(data, cfg, month):
+    """Cohort paid minutes per cohort document (= Ivo bridge step I3)."""
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    return payroll_per_doc(data, cfg, month, people, cfg["documents"]["types"], True)
+
+
+def cross_check_payroll_share(data, cfg, month):
+    """Paid minutes x share of logged time on codes 210-219, per cohort document (grid minutes)."""
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    ts, payroll = data["timesheets"], data["payroll"]
+    result = {}
+    for name, months in {"baseline": cfg["baseline_months"], "month": [month]}.items():
+        logged = ts[ts["person_id"].isin(people) & ts["month"].isin(months)]["minutes_grid"].sum()
+        document_minutes = select_time(ts, people, months, cfg, include_queue=True)["minutes_grid"].sum()
+        paid = payroll[payroll["accountant_id"].isin(people) & payroll["month"].isin(months)]["paid_h"].sum() * 60
+        docs = len(select_documents(data["documents"], people, months, cfg, scope="all"))
+        result[f"{name}_document_share"] = document_minutes / logged
+        result[f"{name}_min_per_doc"] = paid * document_minutes / logged / docs
+    result["reduction"] = reduction(result["baseline_min_per_doc"], result["month_min_per_doc"])
+    return result
+
+
+CROSS_CHECKS = [
+    ("Pilot ratio scaling", cross_check_pilot_ratio,
+     "Scales the summer baseline by the Zagreb pilot's ratio of Cloud to v3 minutes (all entries, "
+     "codes 210-218) and compares it with raw September Cloud minutes on codes 210-219.",
+     "One office, eleven days and one average ratio; the matched pilot entries support the "
+     "entry-level rule (Cloud rounded up to 15 minutes) better than an average."),
+    ("Summer document mix held fixed", cross_check_summer_mix,
+     "Re-weights September's minutes per invoice and per bank line to summer's mix of invoices and "
+     "bank lines.",
+     "Answers a different question (what if September had summer's mix?) and removes a real change "
+     "in workload."),
+    ("June-July baseline only", cross_check_short_baseline,
+     "The agreed measure with August left out of the baseline.",
+     "The contract baseline is June to August (clause 7.3); dropping a month is a sensitivity test, "
+     "not the contract measure."),
+    ("Documents by arrival date", cross_check_arrival_date,
+     "The agreed measure, but documents counted in the month they arrived, including ones not yet "
+     "posted.",
+     "The contract and the method count processed (posted) documents; arrival counting includes work "
+     "not yet done."),
+    ("Payroll per document", cross_check_payroll_per_doc,
+     "Cohort paid hours divided by all cohort documents (Ivo bridge step I3).",
+     "Paid hours include all work, not only document work."),
+    ("Payroll x document share of logged time", cross_check_payroll_share,
+     "Cohort paid minutes multiplied by the share of logged time spent on codes 210-219, divided by "
+     "cohort documents.",
+     "Still built on paid hours, and assumes unlogged time splits like logged time."),
+]
+
+
+def cross_checks(data, cfg, month):
+    """All six cross-checks as one table, each with the reason it is not in the headline range."""
+    rows = []
+    for name, function, what, why_not in CROSS_CHECKS:
+        values = function(data, cfg, month)
+        rows.append({"cross_check": name, "what_it_does": what,
+                     "baseline_min_per_doc": values["baseline_min_per_doc"],
+                     "month_min_per_doc": values["month_min_per_doc"],
+                     "reduction": values["reduction"], "why_not_in_range": why_not})
+    return pd.DataFrame(rows)
 
 
 # ---------------------------------------------------------------------------
@@ -916,6 +1110,53 @@ def data_checks(data, cfg, month):
     return checks
 
 
+CONFIG_MEANINGS = {
+    "offices": "Offices in display order, with their names.",
+    "cohort.roles": "Roles counted in the cohort (team leads and payroll staff are out).",
+    "baseline_months": "The summer baseline months (contract clause 7.3).",
+    "contract_month": "The month the contract measures; the 30% line is the target only for this month.",
+    "time.cloud_start": "Cloud go-live. Cloud entries before this date are ignored (v3 is the record for August).",
+    "time.doc_codes": "Task codes counted as document work.",
+    "time.queue_code": "Code 219, the Mira queue.",
+    "time.include_queue": "Count code 219 as document work (false reproduces Tilen's method).",
+    "time.stopwatch": "grid = round each Cloud entry up to 15 minutes, like v3; raw = minutes as logged.",
+    "time.grid_minutes": "Size of the rounding step for Cloud entries.",
+    "documents.types": "Document types counted (Mira's scope).",
+    "documents.scope": "all = every posted document, incl. auto-posted e-invoices; human_touch = without them.",
+    "pilot.office": "Office of the Klokan Cloud pilot.",
+    "pilot.start": "First day of the pilot (both apps in use).",
+    "pilot.end": "Last day of the pilot used for calibration.",
+    "scenarios.fixed_offset_minutes": "Minutes subtracted per v3 entry in the fixed-offset scenario.",
+    "scenarios.queue_filters": "The three definitions of queue time in the scenario grid.",
+    "cross_checks.invoice_codes": "Codes treated as invoice work in the summer-mix cross-check.",
+    "cross_checks.bank_codes": "Codes treated as bank work in the summer-mix cross-check.",
+    "cross_checks.short_baseline_months": "Baseline months in the June-July cross-check.",
+    "page1.low_reduction_note_below": "Offices with a reduction below this get a note on Page 1.",
+    "target.value": "The contract target reduction.",
+    "target.label": "Label of the target line.",
+    "quality.confidence_bands": "Limits of Mira's confidence bands.",
+    "quality.auto_post_threshold": "Confidence below which an auto-posted e-invoice is flagged.",
+    "checks.grid_share_max": "Warn if more Cloud entries than this are exact multiples of 15 minutes.",
+    "checks.coverage_min_share": "Warn if a person's logged hours are below this share of paid hours.",
+    "checks.carry_over_margin": "Warn if carry-over exceeds its usual level by more than this.",
+}
+
+
+def config_table(cfg, prefix=""):
+    """Every setting in config.yaml as rows: setting, value, meaning."""
+    rows = []
+    for key, value in cfg.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict) and name != "offices":
+            rows += config_table(value, prefix=f"{name}.").to_dict("records")
+            continue
+        shown = ", ".join(f"{k} = {v}" for k, v in value.items()) if isinstance(value, dict) else value
+        if isinstance(shown, list):
+            shown = ", ".join(str(v) for v in shown)
+        rows.append({"setting": name, "value": str(shown), "meaning": CONFIG_MEANINGS.get(name, "")})
+    return pd.DataFrame(rows)
+
+
 # ---------------------------------------------------------------------------
 # 12. Monthly update: validation, publishing (month locking), restatements
 # ---------------------------------------------------------------------------
@@ -1106,6 +1347,27 @@ def locked_figures(results_json):
     return figures
 
 
+def locked_results(data, cfg, month):
+    """Only the results that locked_figures compares (headline, offices, both bridges), JSON form.
+
+    Kept separate from compute_all so a locked month can be rerun with the config archived with it,
+    even after later stages add settings that only other results need.
+    """
+    offices = kpi_by_office(data, cfg, month)
+    grid = scenario_grid(data, cfg, month)
+    headline = {
+        "reduction": offices.loc["Group", "reduction"],
+        "range_low": grid.min().min(),
+        "range_high": grid.max().max(),
+        "baseline_min_per_doc": offices.loc["Group", "baseline_min_per_doc"],
+        "month_min_per_doc": offices.loc["Group", "month_min_per_doc"],
+        "cohort_size": len(stable_cohort(data["staff"], cfg, month)),
+    }
+    return to_jsonable({"headline": headline, "offices": offices,
+                        "tilen_bridge": tilen_bridge(data, cfg, month),
+                        "ivo_bridge": ivo_bridge(data, cfg, month)})
+
+
 def restatements(data, cfg, reported_dir, tolerance=1e-9):
     """Compare every published month with a recomputation from the current files.
 
@@ -1114,8 +1376,7 @@ def restatements(data, cfg, reported_dir, tolerance=1e-9):
     changes = []
     for month in published_months(reported_dir):
         published = json.loads((Path(reported_dir) / month / "results.json").read_text(encoding="utf-8"))
-        recomputed = to_jsonable(compute_all(data, cfg, month))
-        old, new = locked_figures(published), locked_figures(recomputed)
+        old, new = locked_figures(published), locked_figures(locked_results(data, cfg, month))
         for figure in old:
             if abs((old[figure] or 0) - (new.get(figure) or 0)) > tolerance:
                 changes.append({"month": month, "figure": figure,
@@ -1204,6 +1465,7 @@ def compute_all(data, cfg, month=None):
         "ivo_bridge": ivo,
         "payroll_view": payroll_view(ivo),
         "scenario_grid": grid,
+        "cross_checks": cross_checks(data, cfg, month),
         "pilot_calibration": pilot_calibration(pairs, cfg),
         "pilot_mean_gap": {"minutes": gap, "pairs": gap_pairs},
         "workload": work,
@@ -1242,17 +1504,33 @@ def to_jsonable(value):
     return value
 
 
+def export_files(results, fingerprints):
+    """All results as files: {'results.json': bytes, '<table>.csv': bytes, ...}."""
+    payload = dict(results, input_fingerprints=fingerprints)
+    files = {"results.json": json.dumps(to_jsonable(payload), indent=2, ensure_ascii=False).encode("utf-8")}
+    for name, value in results.items():
+        if isinstance(value, pd.DataFrame):
+            keep_index = not isinstance(value.index, pd.RangeIndex)
+            files[f"{name}.csv"] = value.to_csv(index=keep_index).encode("utf-8")
+    return files
+
+
+def csv_zip(files):
+    """The CSV files of export_files packed into one zip (bytes)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            if name.endswith(".csv"):
+                archive.writestr(name, content)
+    return buffer.getvalue()
+
+
 def write_outputs(results, fingerprints, out_dir):
     """Write results.json plus one CSV per table into out_dir."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    payload = dict(results, input_fingerprints=fingerprints)
-    (out_dir / "results.json").write_text(json.dumps(to_jsonable(payload), indent=2, ensure_ascii=False),
-                                          encoding="utf-8")
-    for name, value in results.items():
-        if isinstance(value, pd.DataFrame):
-            keep_index = not isinstance(value.index, pd.RangeIndex)
-            value.to_csv(out_dir / f"{name}.csv", index=keep_index)
+    for name, content in export_files(results, fingerprints).items():
+        (out_dir / name).write_bytes(content)
 
 
 def main(argv=None):

@@ -32,6 +32,14 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - reported/2026-09/ is generated with `python kpi.py --data data/ --publish` after the stage 3 engine commit, so its manifest names that commit.
 - Banner now includes "New task codes": codes not in task_codes.csv, or used for the first time in the month (bundled September: 219 and 402).
 
+- Page 4: every bridge step carries a plain "what changed and why" sentence (`TILEN_WHY`, `IVO_WHY` in kpi.py) and its change vs the previous step; T2's sentence quotes the pilot fit (367 of 373) from the data, not a typed number.
+- Page 4 uses `st.table` for the bridges and cross-checks so the long sentences wrap instead of being cut off.
+- Six cross-checks (5.5) built in stage 4 at the user's request, with definitions and values agreed by the user (tested at ±0.1 pp); exact definitions are in METHOD.md section 7. The one-line "why not in the headline range" reasons are my wording (5.5 lists names only); review them.
+- Cross-check parameters live in config.yaml (`cross_checks:` invoice codes, bank codes, short baseline months).
+- METHOD.md written in stage 4 (8 sections of BUILD_PLAN section 8); numbers in it are marked "bundled data". The page shows it in an expander plus a download, since Streamlit cannot link to a local file.
+- Downloads: results.json and a zip of all CSV tables, from `export_files`, the same files the CLI writes.
+- Locked months keep their own config and engine version. The lock check reruns September from reported/2026-09/inputs/ with the archived config and compares the locked figures (`locked_results`, which needs only settings that existed when the month was locked); restatements use the same function. The test no longer requires the current config.yaml to equal the archived one.
+
 ## Interpretations (each confirmed by matching a section 7 value)
 - T3 human-touch: auto-posted e-invoices (`einvoice_xml` + `mira`) removed from the denominator; time unchanged.
 - Ivo I0: all-staff paid hours x 60 / all incoming invoices not auto-posted (any owner); I1 cohort; I2 + bank lines; I3 + auto-posted.
@@ -47,6 +55,7 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Carry-over: arrivals by `received_at` month, in-scope types only, all owners; "not booked" = not posted in the arrival month.
 
 ## Deferred / flags
+- Uploads write to data/ and reported/, so month locking assumes the app runs locally. On a hosted service with temporary storage (e.g. Streamlit Community Cloud), uploads and locked months would be lost on restart.
 - Page 1 banner currently uses two checks (coverage: 7 person-months; low-confidence auto-posting: 164). The rest of 5.9 is added in stages 3 and 7.
 - Synthetic October fixture is a deterministic generator (tests/fixtures/october.py) that builds the full upload files from the bundled data plus a shifted copy of September, instead of committing ~5 MB of CSVs. `python tests/fixtures/october.py --variant ok --out october_upload/` writes files to try the upload in the app.
 - In the synthetic October, Cloud entries and documents are September shifted by 30 days, so the October vs September comparison is ~0% by construction; it tests the path, not a real result.

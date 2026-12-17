@@ -53,11 +53,21 @@ def test_lock_check_september_ships_complete(cfg):
     fingerprints = json.loads((folder / "fingerprints.json").read_text())
     assert fingerprints == kpi.file_fingerprints(ROOT / "data")
     assert fingerprints == kpi.file_fingerprints(folder / "inputs")
-    assert (folder / "config.yaml").read_text() == CONFIG.read_text()
+    # the config and engine in force when the month was published (they may evolve later)
+    assert kpi.load_config(folder / "config.yaml")["baseline_months"] == ["2026-06", "2026-07", "2026-08"]
     manifest = json.loads((folder / "manifest.json").read_text())
-    assert manifest["engine_version"] == kpi.ENGINE_VERSION
+    assert manifest["month"] == SEPT and manifest["engine_version"] and manifest["git_commit"]
     results = json.loads((folder / "results.json").read_text())
     assert round(results["headline"]["reduction"] * 100, 2) == 11.79
+
+
+def test_lock_check_auditor_rerun_from_archive():
+    """Archived inputs + archived config reproduce every locked figure of September."""
+    folder = ROOT / "reported" / SEPT
+    archived_cfg = kpi.load_config(folder / "config.yaml")
+    rerun = kpi.locked_results(kpi.load_all(folder / "inputs", archived_cfg), archived_cfg, SEPT)
+    published = json.loads((folder / "results.json").read_text())
+    assert kpi.locked_figures(rerun) == pytest.approx(kpi.locked_figures(published), abs=1e-12)
 
 
 def test_lock_check_rerun_reproduces_without_restatement(cfg):

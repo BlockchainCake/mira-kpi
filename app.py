@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
 REPORTED_DIR = ROOT / "reported"
 CONFIG_PATH = ROOT / "config.yaml"
+METHOD_PATH = ROOT / "METHOD.md"
 
 # Reference palette (dataviz skill): first three categorical slots, plus gray for references.
 BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"
@@ -283,6 +284,118 @@ def page_this_month(results):
 
 
 # ---------------------------------------------------------------------------
+# Page 4: How it's calculated
+# ---------------------------------------------------------------------------
+
+def signed_pp(value):
+    """-0.1542 -> '-15.4 pts'; NaN (first step) -> ''."""
+    if pd.isna(value):
+        return ""
+    return f"{value * 100:+.1f} pts"
+
+
+def bridge_table(bridge):
+    """A bridge as a readable step table: what changed and why, next to its numbers."""
+    return pd.DataFrame({
+        "Step": bridge["step"],
+        "What changed and why": bridge["why"],
+        "Summer min per doc": [f"{v:.2f}" for v in bridge["baseline_min_per_doc"]],
+        "September min per doc": [f"{v:.2f}" for v in bridge["month_min_per_doc"]],
+        "Reduction": [pct(v) for v in bridge["reduction"]],
+        "Change vs previous step": [signed_pp(v) for v in bridge["change_vs_previous"]],
+    })
+
+
+def show_bridge(title, intro, bridge):
+    """One bridge with a heading, a short intro and the step table."""
+    st.subheader(title)
+    st.markdown(intro)
+    st.table(bridge_table(bridge).set_index("Step"))   # st.table wraps long text; nothing is cut off
+
+
+def show_scenario_grid(results):
+    """The 3 x 3 scenario grid behind the headline range."""
+    st.subheader("The range: nine scenarios")
+    grid = results["scenario_grid"]
+    labels = {"all": "All queue (219) entries", "noted": "219 entries with a note",
+              "mira": "219 entries whose note names Mira"}
+    table = pd.DataFrame({"Queue time counted": [labels.get(i, i) for i in grid.index]})
+    for column in grid.columns:
+        table[column] = [pct(v, 2) for v in grid[column]]
+    st.dataframe(table, hide_index=True, width="stretch")
+    h, gap = results["headline"], results["pilot_mean_gap"]
+    st.caption(f"Range {pct(h['range_low'])} to {pct(h['range_high'])}: how much the result depends on "
+               f"reasonable method choices. It is a sensitivity range, not a confidence interval. "
+               f"The headline is the first row, last column (all 219 entries, Cloud rounded up). The pilot mean gap in the first "
+               f"column is {gap['minutes']:.2f} minutes per entry, from {gap['pairs']} matched Zagreb "
+               f"pilot entries.")
+
+
+def show_cross_checks(results):
+    """The six cross-checks with the reason each is not in the headline range."""
+    st.subheader("Cross-checks")
+    checks = results["cross_checks"]
+    table = pd.DataFrame({
+        "Cross-check": checks["cross_check"],
+        "What it does": checks["what_it_does"],
+        "Reduction": [pct(v, 2) for v in checks["reduction"]],
+        "Why it is not in the headline range": checks["why_not_in_range"],
+    })
+    st.table(table.set_index("Cross-check"))
+    st.caption("Shown for transparency. Cross-checks are not part of the headline range; "
+               "exact definitions are in METHOD.md, section 7.")
+
+
+def show_settings():
+    """Every rule from config.yaml with its meaning."""
+    st.subheader("Current settings (config.yaml)")
+    table = kpi.config_table(kpi.load_config(CONFIG_PATH))
+    st.dataframe(table.rename(columns={"setting": "Setting", "value": "Value", "meaning": "Meaning"}),
+                 hide_index=True, width="stretch")
+
+
+def show_method_and_downloads(results, folder):
+    """METHOD.md (readable and downloadable) and all results as JSON and CSV."""
+    st.subheader("Method and downloads")
+    method = METHOD_PATH.read_text(encoding="utf-8")
+    with st.expander("Read the measurement method (METHOD.md)"):
+        st.markdown(method)
+    files = kpi.export_files(results, kpi.file_fingerprints(folder))
+    left, middle, right = st.columns(3)
+    left.download_button("Download METHOD.md", method, file_name="METHOD.md", mime="text/markdown")
+    middle.download_button("Download results (JSON)", files["results.json"],
+                           file_name=f"mira_kpi_{results['month']}.json", mime="application/json")
+    right.download_button("Download all tables (CSV, zip)", kpi.csv_zip(files),
+                          file_name=f"mira_kpi_{results['month']}_tables.zip", mime="application/zip")
+
+
+def page_how_calculated(results, folder):
+    """Page 4: both September bridges, the range, cross-checks, settings, method, downloads."""
+    st.header(f"How it's calculated: {kpi.month_label(results['month'])}")
+    st.markdown("The agreed measure is **recorded minutes on document codes 210 to 219 per posted "
+                "document**, for the accountants employed throughout, with each new-app (Cloud) entry "
+                "rounded up to 15 minutes so it is measured like the old app (v3). The two tables below "
+                "start from the two numbers already in circulation and change **one thing per row**, "
+                "so every step can be checked.")
+    show_bridge("From the board slide's 31.4% (Tilen's method)",
+                "Read top to bottom. T2 is the agreed measure; T3 is a definition choice shown for "
+                "comparison, not a correction.",
+                results["tilen_bridge"])
+    show_bridge("From Ivo's payroll number (-12.0%)",
+                "Read top to bottom. I0 to I3 use paid hours; I4 and I5 use recorded time. "
+                "I5 lands on the same value as T2.",
+                results["ivo_bridge"])
+    st.divider()
+    show_scenario_grid(results)
+    st.divider()
+    show_cross_checks(results)
+    st.divider()
+    show_settings()
+    st.divider()
+    show_method_and_downloads(results, folder)
+
+
+# ---------------------------------------------------------------------------
 # Monthly update, data status and restatements
 # ---------------------------------------------------------------------------
 
@@ -378,8 +491,11 @@ def main():
     show_upload_outcome()
     show_source_status(source)
     show_restatements(load_restatements(source["folder"], key, published))
+    results = load_results(source["folder"], key, month)
     if page == "This month":
-        page_this_month(load_results(source["folder"], key, month))
+        page_this_month(results)
+    elif page == "How it's calculated":
+        page_how_calculated(results, source["folder"])
     else:
         st.header(page)
         st.info("This page is coming in a later build stage.")

@@ -346,3 +346,81 @@ def test_data_checks_for_banner(data, cfg):
 def test_office_notes(data, cfg):
     notes = kpi.office_notes(kpi.kpi_by_office(data, cfg, SEPT), cfg)
     assert notes == ["Belgrade shows almost no reduction. See 'Where Mira needs a human'."]
+
+
+# --- Stage 4: cross-checks (agreed values, tolerance 0.1 pp) ----------------------------------
+
+XC = 0.1   # tolerance for cross-checks, percentage points
+
+
+def test_cross_check_pilot_ratio(data, cfg):
+    result = kpi.cross_check_pilot_ratio(data, cfg, SEPT)
+    assert result["pilot_cloud_minutes"] == pytest.approx(5_945, abs=1)
+    assert result["pilot_v3_minutes"] == pytest.approx(7_755)
+    assert result["ratio"] == pytest.approx(0.767, abs=0.001)
+    assert result["baseline_min_per_doc"] == pytest.approx(6.33, abs=0.01)
+    assert result["month_min_per_doc"] == pytest.approx(6.0126, abs=1e-4)
+    assert pct(result["reduction"]) == pytest.approx(5.0, abs=XC)
+
+
+def test_cross_check_summer_mix(data, cfg):
+    result = kpi.cross_check_summer_mix(data, cfg, SEPT)
+    summer, sept = result["split"]["baseline"]["minutes"], result["split"]["month"]["minutes"]
+    assert (summer["invoice"], summer["bank"], summer["common"]) == (112_365, 22_140, 25_215)
+    assert (sept["invoice"], sept["bank"], sept["common"]) == (33_750, 8_580, 15_420)
+    assert result["month_min_per_doc"] == pytest.approx(7.4141, abs=1e-4)
+    assert result["baseline_min_per_doc"] == pytest.approx(8.2598, abs=1e-4)
+    assert pct(result["reduction"]) == pytest.approx(10.24, abs=XC)
+
+
+def test_cross_check_short_baseline(data, cfg):
+    assert pct(kpi.cross_check_short_baseline(data, cfg, SEPT)["reduction"]) == pytest.approx(9.56, abs=XC)
+
+
+def test_cross_check_arrival_date(data, cfg):
+    result = kpi.cross_check_arrival_date(data, cfg, SEPT)
+    assert (result["baseline_docs"], result["month_docs"]) == (19_711, 8_334)
+    assert pct(result["reduction"]) == pytest.approx(14.48, abs=XC)
+
+
+def test_cross_check_payroll_per_doc(data, cfg):
+    assert pct(kpi.cross_check_payroll_per_doc(data, cfg, SEPT)["reduction"]) == pytest.approx(17.80, abs=XC)
+
+
+def test_cross_check_payroll_share(data, cfg):
+    result = kpi.cross_check_payroll_share(data, cfg, SEPT)
+    assert pct(result["baseline_document_share"]) == pytest.approx(42.95, abs=0.01)   # 159,720 / 371,895
+    assert pct(result["month_document_share"]) == pytest.approx(40.40, abs=0.01)      # 57,750 / 142,935
+    assert pct(result["reduction"]) == pytest.approx(22.67, abs=XC)
+
+
+def test_cross_check_table(data, cfg):
+    table = kpi.cross_checks(data, cfg, SEPT)
+    assert len(table) == 6
+    assert table["why_not_in_range"].str.len().gt(0).all()
+    assert table["what_it_does"].str.len().gt(0).all()
+
+
+# --- Stage 4: Page 4 helpers ------------------------------------------------------------------
+
+def test_bridges_explain_every_step(data, cfg):
+    tilen = kpi.tilen_bridge(data, cfg, SEPT).set_index("step")
+    ivo = kpi.ivo_bridge(data, cfg, SEPT).set_index("step")
+    assert tilen["why"].str.len().gt(20).all() and ivo["why"].str.len().gt(20).all()
+    assert "367 of 373" in tilen.loc["T2", "why"]          # quoted from the pilot, not typed in
+    assert pct(tilen.loc["T2", "change_vs_previous"]) == pytest.approx(11.79 - 27.21, abs=0.02)
+    assert pd.isna(tilen.loc["T0", "change_vs_previous"])
+
+
+def test_config_table_explains_every_setting(cfg):
+    table = kpi.config_table(cfg)
+    assert table["meaning"].str.len().gt(0).all()
+    assert "time.stopwatch" in set(table["setting"])
+
+
+def test_export_files(data, cfg):
+    results = kpi.compute_all(data, cfg, SEPT)
+    files = kpi.export_files(results, kpi.file_fingerprints(ROOT / "data"))
+    assert "results.json" in files and "cross_checks.csv" in files and "tilen_bridge.csv" in files
+    names = kpi.zipfile.ZipFile(io.BytesIO(kpi.csv_zip(files))).namelist()
+    assert set(names) == {n for n in files if n.endswith(".csv")}
