@@ -35,6 +35,11 @@ scenarios:
   fixed_offset_minutes: 7.5     # "subtract 7.5 min per v3 entry" stopwatch treatment
   queue_filters: [all, noted, mira]
 
+cross_checks:                   # shown on Page 4, never in the headline range
+  invoice_codes: [210, 211]     # "invoice work" in the summer-mix cross-check
+  bank_codes: [213, 214]        # "bank work" in the summer-mix cross-check
+  short_baseline_months: ["2026-06", "2026-07"]
+
 page1:
   low_reduction_note_below: 0.05   # office reductions below this get a one-line note under the office table
 

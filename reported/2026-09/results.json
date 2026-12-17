@@ -1,6 +1,6 @@
 {
   "month": "2026-09",
-  "engine_version": "0.3.0",
+  "engine_version": "0.4.0",
   "headline": {
     "reduction": 0.11787990357084033,
     "range_low": 0.09533914925871823,
@@ -106,7 +106,9 @@
       "month_minutes": 44919.33333333333,
       "month_docs": 7926.0,
       "month_min_per_doc": 5.667339557574228,
-      "reduction": 0.31386585884790363
+      "reduction": 0.31386585884790363,
+      "why": "The draft board-slide method: only codes 210-218, Cloud minutes as logged, all posted documents. This is the number on the board slide.",
+      "change_vs_previous": null
     },
     {
       "step": "T1",
@@ -117,7 +119,9 @@
       "month_minutes": 47655.88333333333,
       "month_docs": 7926.0,
       "month_min_per_doc": 6.012601985028177,
-      "reduction": 0.2720655861226531
+      "reduction": 0.2720655861226531,
+      "why": "Adds code 219, the Mira queue created on 1 September. Checking Mira's proposals is document work; leaving it out makes September look faster than it was.",
+      "change_vs_previous": -0.041800272725250553
     },
     {
       "step": "T2",
@@ -128,7 +132,9 @@
       "month_minutes": 57750.0,
       "month_docs": 7926.0,
       "month_min_per_doc": 7.286146858440575,
-      "reduction": 0.11787990357084033
+      "reduction": 0.11787990357084033,
+      "why": "Rounds each Cloud entry up to 15 minutes, as v3 entries were. In the Zagreb pilot, 367 of 373 matched entries fit 'v3 = Cloud rounded up to 15 min', so raw Cloud minutes are not comparable with the summer baseline. This is the agreed measure.",
+      "change_vs_previous": -0.15418568255181275
     },
     {
       "step": "T3",
@@ -139,7 +145,9 @@
       "month_minutes": 57750.0,
       "month_docs": 7164.0,
       "month_min_per_doc": 8.061139028475711,
-      "reduction": 0.02405305914328315
+      "reduction": 0.02405305914328315,
+      "why": "A definition choice, not a correction: counts only documents a person handled, so auto-posted e-invoices drop out of September. Shown so both parties see its effect; the agreed measure keeps all posted documents.",
+      "change_vs_previous": -0.09382684442755718
     }
   ],
   "ivo_bridge": [
@@ -152,7 +160,9 @@
       "month_minutes": 482214.00000000006,
       "month_docs": 2720.0,
       "month_min_per_doc": 177.28455882352944,
-      "reduction": -0.12003401419212012
+      "reduction": -0.12003401419212012,
+      "why": "Ivo's original view: paid hours of all staff divided by incoming invoices a person touched. September looks worse because paid hours rose while bank lines and auto-posted e-invoices are not counted.",
+      "change_vs_previous": null
     },
     {
       "step": "I1",
@@ -163,7 +173,9 @@
       "month_minutes": 407196.0,
       "month_docs": 2521.0,
       "month_min_per_doc": 161.5216184053947,
-      "reduction": -0.10972703335020695
+      "reduction": -0.10972703335020695,
+      "why": "Keeps only the cohort accountants. Team leads, payroll specialists, joiners and leavers do not process these documents in the same way.",
+      "change_vs_previous": 0.010306980841913171
     },
     {
       "step": "I2",
@@ -174,7 +186,9 @@
       "month_minutes": 407196.0,
       "month_docs": 7164.0,
       "month_min_per_doc": 56.8391959798995,
-      "reduction": 0.09053185195024249
+      "reduction": 0.09053185195024249,
+      "why": "Adds bank lines. They are in Mira's scope and a large share of the accountants' document work.",
+      "change_vs_previous": 0.20025888530044944
     },
     {
       "step": "I3",
@@ -185,29 +199,35 @@
       "month_minutes": 407196.0,
       "month_docs": 7926.0,
       "month_min_per_doc": 51.37471612414837,
-      "reduction": 0.17796747254245993
+      "reduction": 0.17796747254245993,
+      "why": "Adds auto-posted e-invoices. They are processed documents even though no one opened them. This is payroll per document.",
+      "change_vs_previous": 0.08743562059221743
     },
     {
       "step": "I4",
-      "description": "Replace paid time with recorded time on codes 210-219 (two stopwatches)",
-      "baseline_minutes": 159720.0,
+      "description": "All recorded time (every task code), Cloud rounded up to 15 min",
+      "baseline_minutes": 371895.0,
       "baseline_docs": 19337.0,
-      "baseline_min_per_doc": 8.259812794125253,
-      "month_minutes": 47655.88333333333,
+      "baseline_min_per_doc": 19.232300770543517,
+      "month_minutes": 142935.0,
       "month_docs": 7926.0,
-      "month_min_per_doc": 6.012601985028177,
-      "reduction": 0.2720655861226531
+      "month_min_per_doc": 18.033686601059802,
+      "reduction": 0.062322973407296645,
+      "why": "Replaces paid hours with all time the accountants recorded (every task code), with each Cloud entry rounded up to 15 minutes like v3, so both periods use the same stopwatch.",
+      "change_vs_previous": -0.11564449913516328
     },
     {
       "step": "I5",
-      "description": "Same stopwatch: Cloud rounded up to 15 min (= T2, agreed measure)",
+      "description": "Only codes 210-219, same grid (= T2, agreed measure)",
       "baseline_minutes": 159720.0,
       "baseline_docs": 19337.0,
       "baseline_min_per_doc": 8.259812794125253,
       "month_minutes": 57750.0,
       "month_docs": 7926.0,
       "month_min_per_doc": 7.286146858440575,
-      "reduction": 0.11787990357084033
+      "reduction": 0.11787990357084033,
+      "why": "Keeps only document codes 210-219, on the same 15-minute grid. Both bridges land on the same agreed measure (T2).",
+      "change_vs_previous": 0.05555693016354368
     }
   ],
   "payroll_view": {
@@ -243,6 +263,56 @@
       "Subtract pilot mean gap per v3 entry": 0.11520442839576195,
       "Subtract 7.5 min per v3 entry": 0.13371707560991297,
       "Round Cloud up to 15 min": 0.1394173812498899
+    }
+  ],
+  "cross_checks": [
+    {
+      "cross_check": "Pilot ratio scaling",
+      "what_it_does": "Scales the summer baseline by the Zagreb pilot's ratio of Cloud to v3 minutes (all entries, codes 210-218) and compares it with raw September Cloud minutes on codes 210-219.",
+      "baseline_min_per_doc": 6.3316710660524045,
+      "month_min_per_doc": 6.012601985028177,
+      "reduction": 0.05039255477672133,
+      "why_not_in_range": "One office, eleven days and one average ratio; the matched pilot entries support the entry-level rule (Cloud rounded up to 15 minutes) better than an average."
+    },
+    {
+      "cross_check": "Summer document mix held fixed",
+      "what_it_does": "Re-weights September's minutes per invoice and per bank line to summer's mix of invoices and bank lines.",
+      "baseline_min_per_doc": 8.259812794125253,
+      "month_min_per_doc": 7.414129374105401,
+      "reduction": 0.10238530110771271,
+      "why_not_in_range": "Answers a different question (what if September had summer's mix?) and removes a real change in workload."
+    },
+    {
+      "cross_check": "June-July baseline only",
+      "what_it_does": "The agreed measure with August left out of the baseline.",
+      "baseline_min_per_doc": 8.0567045198165,
+      "month_min_per_doc": 7.286146858440575,
+      "reduction": 0.09564179243270499,
+      "why_not_in_range": "The contract baseline is June to August (clause 7.3); dropping a month is a sensitivity test, not the contract measure."
+    },
+    {
+      "cross_check": "Documents by arrival date",
+      "what_it_does": "The agreed measure, but documents counted in the month they arrived, including ones not yet posted.",
+      "baseline_min_per_doc": 8.103089645375679,
+      "month_min_per_doc": 6.929445644348452,
+      "reduction": 0.1448390740311023,
+      "why_not_in_range": "The contract and the method count processed (posted) documents; arrival counting includes work not yet done."
+    },
+    {
+      "cross_check": "Payroll per document",
+      "what_it_does": "Cohort paid hours divided by all cohort documents (Ivo bridge step I3).",
+      "baseline_min_per_doc": 62.49718156901279,
+      "month_min_per_doc": 51.37471612414837,
+      "reduction": 0.17796747254245993,
+      "why_not_in_range": "Paid hours include all work, not only document work."
+    },
+    {
+      "cross_check": "Payroll x document share of logged time",
+      "what_it_does": "Cohort paid minutes multiplied by the share of logged time spent on codes 210-219, divided by cohort documents.",
+      "baseline_min_per_doc": 26.84104341333635,
+      "month_min_per_doc": 20.75691647370881,
+      "reduction": 0.22667251961615464,
+      "why_not_in_range": "Still built on paid hours, and assumes unlogged time splits like logged time."
     }
   ],
   "pilot_calibration": [
