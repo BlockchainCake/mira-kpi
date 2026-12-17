@@ -32,4 +32,4 @@ The two bridges, one change per row. From Tilen: 31.4% → add the Mira queue ti
 
 ## 6. Why trust it
 
-Every number comes from one Python module (`kpi.py`); 65 tests pin every figure; the rules live in `config.yaml` and `METHOD.md`, so Ivo or the auditor can rerun September from the archived files and get the same 11.8%.
+Every number comes from one Python module (`kpi.py`); 69 tests pin every figure; the rules live in `config.yaml` and `METHOD.md`, so Ivo or the auditor can rerun September from the archived files and get the same 11.8%.

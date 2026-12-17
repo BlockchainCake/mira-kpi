@@ -27,7 +27,7 @@
 
 Positive = time saved per document. Kept on payroll, Ivo's bridge lands at 17.8%, which counts all paid work, not just documents; it reaches 11.8% once paid hours are replaced by recorded document time. All nine corrected measurement scenarios give 9.5–13.9%, all below 30%.
 
-**Checks:** reproduced 31.4% exactly and unlocked Tier 1 (39.7%, Zagreb) without the key; 65 automated tests pin every agreed number; the public repo was cloned fresh and its tests passed on a separate machine. How AI was used and cross-checked: `AI_USAGE.md`.
+**Checks:** reproduced 31.4% exactly and unlocked Tier 1 (39.7%, Zagreb) without the key; 69 automated tests pin every agreed number; the public repo was cloned fresh and its tests passed on a separate machine. How AI was used and cross-checked: `AI_USAGE.md`.
 
 ## What I built, and for whom
 
@@ -57,5 +57,5 @@ To set lasting thresholds: run those checks, then set confidence cut-offs per do
 
 ## What I cut, and what I'd do next
 
-- **Cut:** four of the planned data checks (grid-like entries in the new app, overlap outside the pilot, an automatic carry-over warning, duplicate detection); hosted deployment (month locking needs local storage); an AI analyst on top of the numbers.
+- **Cut:** four of the planned data checks (grid-like entries in the new app, overlap outside the pilot, an automatic carry-over warning, duplicate detection); hosted deployment (month locking needs local storage); an AI analyst on top of the numbers. Known limitation: uploads are rejected if the timesheet export ends early, but gaps inside a month (for example a whole office missing) only raise coverage warnings and do not block publication.
 - **Next day:** begin the QA checks above; get IT to confirm the rounding rule; agree the measurement method and future fee conditions with Bilanca in writing. Once October closes, run the first full same-app (Cloud-to-Cloud) comparison.
