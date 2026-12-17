@@ -3,8 +3,8 @@
 Percentages are compared in percentage points to two decimals (tolerance 0.01 pp),
 counts exactly. Expected values must never be edited to make a test pass.
 
-Not here yet (need the stage 3 upload and locking code): "Lock check" and
-"Synthetic October".
+"Lock check", "Synthetic October" and the end-to-end "Clock change" are in
+tests/test_monthly_update.py.
 """
 
 import io

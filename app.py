@@ -16,6 +16,7 @@ import kpi
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
+REPORTED_DIR = ROOT / "reported"
 CONFIG_PATH = ROOT / "config.yaml"
 
 # Reference palette (dataviz skill): first three categorical slots, plus gray for references.
@@ -29,19 +30,56 @@ PAGES = ["This month", "Where Mira needs a human", "Data checks", "How it's calc
 # Loading (cached) and formatting
 # ---------------------------------------------------------------------------
 
+UPLOAD_SLOTS = [
+    ("timesheets_cloud.csv", "Klokan Cloud export (full, required)"),
+    ("documents.csv", "ERP document register (full, required)"),
+    ("payroll_paid_hours.csv", "Payroll paid hours (required)"),
+    ("accountants.csv", "Staff list accountants.csv (optional: new hires, leavers)"),
+    ("task_codes.csv", "Task codes (optional: new codes)"),
+]
+
+
+def fingerprint(folder):
+    """Cache key: the SHA-256 of every input file, so new files mean new results."""
+    return tuple(sorted(kpi.file_fingerprints(folder).items()))
+
+
+@st.cache_data(show_spinner="Checking the input files…")
+def check_data_folder(key):
+    """Validate data/ (key = its fingerprints). Returns (errors, loaded month)."""
+    check = kpi.validate_inputs(DATA_DIR, kpi.load_config(CONFIG_PATH))
+    return check["errors"], check["month"]
+
+
+def active_source():
+    """Which input folder the pages use.
+
+    data/ when it validates; otherwise the archived inputs of the last published month,
+    clearly labelled. Never the bundled files as a silent fallback.
+    """
+    errors, month = check_data_folder(fingerprint(DATA_DIR))
+    if not errors:
+        return {"folder": DATA_DIR, "errors": [], "fallback_month": None, "loaded_month": month}
+    fallback_month, inputs = kpi.last_published_inputs(REPORTED_DIR)
+    return {"folder": inputs, "errors": errors, "fallback_month": fallback_month, "loaded_month": fallback_month}
+
+
+@st.cache_resource(show_spinner="Loading the input files…")
+def load_data(folder, key):
+    """Load and normalise one input folder (key = its fingerprints)."""
+    return kpi.load_all(folder, kpi.load_config(CONFIG_PATH))
+
+
 @st.cache_data(show_spinner="Computing the KPI from the raw files…")
-def load_results(month):
-    """Run the engine for one month on data/ and config.yaml."""
-    cfg = kpi.load_config(CONFIG_PATH)
-    data = kpi.load_all(DATA_DIR, cfg)
-    return kpi.compute_all(data, cfg, month)
+def load_results(folder, key, month):
+    """All results for one month from one input folder."""
+    return kpi.compute_all(load_data(folder, key), kpi.load_config(CONFIG_PATH), month)
 
 
-@st.cache_data
-def load_month_options():
-    """Months the user can pick (from kpi.available_months)."""
-    cfg = kpi.load_config(CONFIG_PATH)
-    return kpi.available_months(kpi.load_all(DATA_DIR, cfg), cfg)
+@st.cache_data(show_spinner="Comparing with published months…")
+def load_restatements(folder, key, published):
+    """Figures of published months that the current files would change."""
+    return kpi.restatements(load_data(folder, key), kpi.load_config(CONFIG_PATH), REPORTED_DIR)
 
 
 def pct(value, decimals=1):
@@ -152,14 +190,7 @@ def show_trend(results):
     st.caption("June to August come from the old time app (v3); from September Cloud entries are "
                "rounded up to 15 minutes so both periods use the same stopwatch. Raw Cloud minutes "
                "are compared only with other Cloud months, in the month-over-month view below.")
-    ops = results["operations"]
-    if ops["available"]:
-        st.info(f"Month over month ({kpi.month_label(ops['later'])} vs {kpi.month_label(ops['earlier'])}, "
-                f"Cloud only, {ops['cohort_size']} accountants employed in both months): "
-                f"{ops['earlier_min_per_doc']:.2f} → {ops['later_min_per_doc']:.2f} min per document "
-                f"({pct(ops['reduction'])} lower).")
-    else:
-        st.info(f"Month-over-month operations view: {ops['message']}.")
+    st.info(results["operations_sentence"])
 
 
 def show_offices(results):
@@ -237,9 +268,8 @@ def show_payroll(results):
                "not the agreed measure.")
 
 
-def page_this_month(month):
+def page_this_month(results):
     """Page 1: the front page for the COO."""
-    results = load_results(month)
     show_banner(results["data_checks"])
     show_headline(results)
     st.divider()
@@ -253,6 +283,79 @@ def page_this_month(month):
 
 
 # ---------------------------------------------------------------------------
+# Monthly update, data status and restatements
+# ---------------------------------------------------------------------------
+
+def upload_panel():
+    """Sidebar: upload the latest exports, validate them, publish the month (kpi.process_upload)."""
+    with st.sidebar.expander("Update monthly data"):
+        st.caption("Upload the latest full exports. The v3 file is fixed history and is kept as it is; "
+                   "optional files not uploaded are kept from the last update.")
+        files = {name: st.file_uploader(label, type="csv", key=f"upload_{name}") for name, label in UPLOAD_SLOTS}
+        if st.button("Validate and publish", type="primary"):
+            uploads = {name: f.getvalue() for name, f in files.items() if f is not None}
+            with st.spinner("Validating and publishing…"):
+                outcome = kpi.process_upload(uploads, DATA_DIR, REPORTED_DIR,
+                                             kpi.load_config(CONFIG_PATH), CONFIG_PATH)
+            st.session_state["upload_outcome"] = outcome
+            if outcome["published"]:
+                st.cache_data.clear()
+                st.cache_resource.clear()
+            st.rerun()
+
+
+def show_upload_outcome():
+    """Result of the last upload: what was loaded and published, or why nothing was."""
+    outcome = st.session_state.get("upload_outcome")
+    if not outcome:
+        return
+    if outcome["published"]:
+        st.success(f"**{kpi.month_label(outcome['month'])} loaded and published** to "
+                   f"reported/{outcome['month']}/. All pages now use the new files.")
+        for warning in outcome["warnings"]:
+            st.warning(f"**{warning['check']}:** {warning['message']}")
+    else:
+        lines = "\n".join(f"- {e}" for e in outcome["errors"])
+        st.error(f"**Upload rejected. Nothing was published** and the data in use is unchanged.\n{lines}")
+
+
+def show_source_status(source):
+    """Error banner when data/ has errors and the last published month is shown instead."""
+    if not source["errors"]:
+        return
+    lines = "\n".join(f"- {e}" for e in source["errors"])
+    if source["fallback_month"] is None:
+        st.error(f"**The input files have errors and no month has been published yet.**\n{lines}")
+        st.stop()
+    st.error(f"**The current input files have errors.**\n{lines}\n\n"
+             f"Showing the last published month, **{kpi.month_label(source['fallback_month'])}**, "
+             f"from its archived files in reported/{source['fallback_month']}/.")
+
+
+def show_restatements(changes):
+    """Warning when the current files change a month that was already published."""
+    if not changes:
+        return
+    months = sorted({c["month"] for c in changes})
+    table = pd.DataFrame({
+        "Month": [kpi.month_label(c["month"]) for c in changes],
+        "Figure": [c["figure"] for c in changes],
+        "Published": [f"{c['published']:.4f}" for c in changes],
+        "Recomputed now": [f"{c['recomputed']:.4f}" for c in changes],
+    })
+    st.warning(f"**Restatement:** the current files change {', '.join(kpi.month_label(m) for m in months)}, "
+               f"which was already published. The published figures stay locked in reported/; "
+               f"the pages show the recomputed values. Reductions are shown as fractions (0.1179 = 11.79%).")
+    st.dataframe(table, hide_index=True, width="stretch")
+
+
+def month_option_label(month, published):
+    """'October 2026 (published)' or 'October 2026 (not yet published)'."""
+    status = "published" if month in published else "not yet published"
+    return f"{kpi.month_label(month)} ({status})"
+
+
+# ---------------------------------------------------------------------------
 # Layout
 # ---------------------------------------------------------------------------
 
@@ -260,11 +363,23 @@ def main():
     st.set_page_config(page_title="Mira KPI · Bilanca Plus", layout="wide")
     st.sidebar.title("Mira KPI")
     page = st.sidebar.radio("Page", PAGES)
-    month = st.sidebar.selectbox("Month", load_month_options(), format_func=kpi.month_label)
-    st.sidebar.caption(f"Engine version {kpi.ENGINE_VERSION}. Data: bundled files in data/.")
 
+    source = active_source()
+    key = fingerprint(source["folder"])
+    published = tuple(kpi.published_months(REPORTED_DIR))
+    months = kpi.available_months(load_data(source["folder"], key), kpi.load_config(CONFIG_PATH))
+    month = st.sidebar.selectbox("Month", list(reversed(months)),
+                                 format_func=lambda m: month_option_label(m, published))
+    upload_panel()
+    where = "data/" if source["fallback_month"] is None else f"reported/{source['fallback_month']}/inputs/"
+    st.sidebar.caption(f"Engine version {kpi.ENGINE_VERSION}. Input files: {where} "
+                       f"(loaded up to {kpi.month_label(source['loaded_month'])}).")
+
+    show_upload_outcome()
+    show_source_status(source)
+    show_restatements(load_restatements(source["folder"], key, published))
     if page == "This month":
-        page_this_month(month)
+        page_this_month(load_results(source["folder"], key, month))
     else:
         st.header(page)
         st.info("This page is coming in a later build stage.")

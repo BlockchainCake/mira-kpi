@@ -10,13 +10,16 @@ Command line:
 import argparse
 import hashlib
 import json
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import yaml
 
-ENGINE_VERSION = "0.1.0"
+ENGINE_VERSION = "0.3.0"
 
 INPUT_FILES = [
     "timesheets_v3.csv",
@@ -625,11 +628,11 @@ def review_list_low_confidence_einvoices(mira_docs, cfg):
 # ---------------------------------------------------------------------------
 
 def coverage(data, cfg, month):
-    """Logged vs paid hours per stable-cohort person and month (baseline + month).
+    """Logged vs paid hours per stable-cohort person and month (first baseline month to month).
 
     flagged = no time entries, or logged hours below the configured share of paid hours.
     """
-    months = cfg["baseline_months"] + [month]
+    months = months_between(cfg["baseline_months"][0], month)
     people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
     ts = data["timesheets"]
     logged = ts[ts["person_id"].isin(people)].groupby(["person_id", "month"])["minutes_raw"].sum() / 60
@@ -857,6 +860,27 @@ def office_notes(offices, cfg):
     return notes
 
 
+def new_task_codes(data, month):
+    """(codes not in task_codes.csv, codes used for the first time in the month), on all timesheets."""
+    ts = data["timesheets"]
+    used = set(ts["task_code"])
+    unknown = sorted(used - set(data["task_codes"]["code"]))
+    before = set(ts.loc[ts["month"] < month, "task_code"])
+    first_used = sorted(set(ts.loc[ts["month"] == month, "task_code"]) - before)
+    return unknown, first_used
+
+
+def operations_sentence(ops):
+    """Plain sentence for the month-over-month operations view."""
+    if not ops["available"]:
+        return f"Month-over-month operations view: {ops['message']}."
+    direction = "lower" if ops["reduction"] >= 0 else "higher"
+    return (f"Month over month ({month_label(ops['later'])} vs {month_label(ops['earlier'])}, Cloud only, "
+            f"{ops['cohort_size']} accountants employed in both months): "
+            f"{ops['earlier_min_per_doc']:.2f} → {ops['later_min_per_doc']:.2f} min per document, "
+            f"{abs(ops['reduction']):.1%} {direction}.")
+
+
 def data_checks(data, cfg, month):
     """Data checks for the banner: list of {check, status, count, message}.
 
@@ -872,6 +896,15 @@ def data_checks(data, cfg, month):
         "message": (f"{len(flagged)} cohort person-months ({count_by_month(flagged['month'])}) have no "
                     f"time entries or logged hours below {cfg['checks']['coverage_min_share']:.0%} of paid hours."),
     })
+    unknown, first_used = new_task_codes(data, month)
+    checks.append({
+        "check": "New task codes",
+        "status": "warning" if unknown or first_used else "ok",
+        "count": len(unknown) + len(first_used),
+        "message": (f"Codes not in task_codes.csv: {', '.join(map(str, unknown)) or 'none'}. "
+                    f"Codes used for the first time in {month_label(month)}: "
+                    f"{', '.join(map(str, first_used)) or 'none'}."),
+    })
     low = review_list_low_confidence_einvoices(mira_documents(data, cfg), cfg)
     checks.append({
         "check": "Low-confidence auto-posting",
@@ -884,7 +917,254 @@ def data_checks(data, cfg, month):
 
 
 # ---------------------------------------------------------------------------
-# 12. Everything together + command line
+# 12. Monthly update: validation, publishing (month locking), restatements
+# ---------------------------------------------------------------------------
+
+REQUIRED_COLUMNS = {
+    "timesheets_v3.csv": ["entry_id", "accountant_id", "office", "client_id", "task_code", "date", "hours", "note"],
+    "timesheets_cloud.csv": ["entry_id", "user_email", "office", "client_id", "task_code", "started_at",
+                             "duration_sec", "note"],
+    "documents.csv": ["doc_id", "client_id", "office", "owner_id", "doc_type", "format", "issuer_country",
+                      "received_at", "processed_by", "mira_confidence", "posted_at"],
+    "accountants.csv": ["accountant_id", "name", "email", "office", "role", "fte", "start_date", "end_date"],
+    "task_codes.csv": ["code", "group", "name_local", "name_en", "valid_from", "valid_to", "owner"],
+    "payroll_paid_hours.csv": ["accountant_id", "month", "contracted_h", "paid_h"],
+}
+
+UPLOAD_REQUIRED = ["timesheets_cloud.csv", "documents.csv", "payroll_paid_hours.csv"]
+UPLOAD_OPTIONAL = ["accountants.csv", "task_codes.csv"]
+
+
+def read_header(path):
+    """Column names of a CSV file (v3 uses ';' and a BOM)."""
+    if path.name == "timesheets_v3.csv":
+        return list(pd.read_csv(path, sep=";", encoding="utf-8-sig", nrows=0).columns)
+    return list(pd.read_csv(path, encoding="utf-8-sig", nrows=0).columns)
+
+
+def check_columns(data_dir):
+    """Errors for missing files and missing or renamed columns."""
+    errors = []
+    for name, columns in REQUIRED_COLUMNS.items():
+        path = Path(data_dir) / name
+        if not path.exists():
+            errors.append(f"{name}: file is missing.")
+            continue
+        missing = [c for c in columns if c not in read_header(path)]
+        if missing:
+            errors.append(f"{name}: missing or renamed columns: {', '.join(missing)}.")
+    return errors
+
+
+def check_content(data):
+    """Errors that block publication: duplicate IDs, unknown people, unparseable values."""
+    errors = []
+    for name, table, column in [("timesheets_v3.csv", data["v3"], "entry_id"),
+                                ("timesheets_cloud.csv", data["cloud"], "entry_id"),
+                                ("documents.csv", data["documents"], "doc_id")]:
+        duplicates = sorted(table.loc[table[column].duplicated(), column].unique())
+        if duplicates:
+            errors.append(f"{name}: duplicate {column}: {', '.join(duplicates[:10])}.")
+    staff = set(data["staff"]["accountant_id"])
+    for name, ids in [("documents.csv (owner_id)", data["documents"]["owner_id"]),
+                      ("payroll_paid_hours.csv", data["payroll"]["accountant_id"])]:
+        unknown = sorted(set(ids) - staff)
+        if unknown:
+            errors.append(f"{name}: people not in accountants.csv: {', '.join(unknown)}.")
+    docs = data["documents"]
+    bad_dates = (~docs["received_at"].str.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", na=False)).sum()
+    bad_dates += (~docs["posted_at"].dropna().str.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")).sum()
+    if bad_dates:
+        errors.append(f"documents.csv: {bad_dates} dates could not be parsed (expected YYYY-MM-DD HH:MM).")
+    payroll = data["payroll"]
+    hours = payroll[["contracted_h", "paid_h"]].apply(pd.to_numeric, errors="coerce")
+    if not payroll["month"].str.match(r"^\d{4}-\d{2}$").all() or hours.isna().any().any():
+        errors.append("payroll_paid_hours.csv: months must be YYYY-MM and hours must be numbers.")
+    return errors
+
+
+def months_between(first, last):
+    """['2026-06', ..., '2026-09'] from first to last, inclusive."""
+    return [p.strftime("%Y-%m") for p in pd.period_range(first, last, freq="M")]
+
+
+def loaded_month(data):
+    """The month an upload delivers: the latest month in the payroll file."""
+    return data["payroll"]["month"].max()
+
+
+def check_periods(data, cfg):
+    """Errors when the files do not all cover the same period, up to the loaded month."""
+    month = loaded_month(data)
+    errors = []
+    if month < cfg["contract_month"]:
+        errors.append(f"Payroll ends in {month}, before the first reported month {cfg['contract_month']}.")
+        return errors
+    expected = {
+        "payroll_paid_hours.csv": (set(data["payroll"]["month"]),
+                                   months_between(cfg["baseline_months"][0], month)),
+        "documents.csv (posted_at)": (set(data["documents"]["month"].dropna()),
+                                      months_between(cfg["baseline_months"][0], month)),
+        "timesheets_cloud.csv": (set(data["cloud"]["month"]),
+                                 months_between(cfg["time"]["cloud_start"][:7], month)),
+    }
+    for name, (present, needed) in expected.items():
+        missing = [m for m in needed if m not in present]
+        later = sorted(m for m in present if m > month)
+        if missing:
+            errors.append(f"{name}: no data for {', '.join(missing)} (the files end in {month}).")
+        if later:
+            errors.append(f"{name}: has data after {month} ({', '.join(later)}), "
+                          f"but payroll ends in {month}. Files are from inconsistent periods.")
+    return errors
+
+
+def validate_inputs(data_dir, cfg):
+    """Validate one folder of input files.
+
+    Returns {"errors": [...], "warnings": [...], "month": loaded month or None, "data": loaded data or None}.
+    Errors block publication; warnings do not.
+    """
+    result = {"errors": check_columns(data_dir), "warnings": [], "month": None, "data": None}
+    if result["errors"]:
+        return result
+    try:
+        data = load_all(data_dir, cfg)
+    except (DataError, ValueError) as problem:
+        result["errors"].append(str(problem))
+        return result
+    result["errors"] += check_content(data) + check_periods(data, cfg)
+    if result["errors"]:
+        return result
+    result["month"] = loaded_month(data)
+    result["data"] = data
+    result["warnings"] = [c for c in data_checks(data, cfg, result["month"]) if c["status"] != "ok"]
+    return result
+
+
+def published_months(reported_dir):
+    """Months already published (one folder per month in reported/)."""
+    reported_dir = Path(reported_dir)
+    if not reported_dir.exists():
+        return []
+    return sorted(p.name for p in reported_dir.iterdir() if (p / "results.json").exists())
+
+
+def last_published_inputs(reported_dir):
+    """(month, inputs folder) of the latest published month, or (None, None) if nothing is published."""
+    months = published_months(reported_dir)
+    if not months:
+        return None, None
+    return months[-1], Path(reported_dir) / months[-1] / "inputs"
+
+
+def git_commit():
+    """Current git commit of the engine, or None outside a git checkout."""
+    try:
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=Path(__file__).parent,
+                              capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def publish_month(data_dir, cfg, config_path, reported_dir, month):
+    """Lock a month: copy inputs, fingerprints, config, engine version and results to reported/YYYY-MM/."""
+    folder = Path(reported_dir) / month
+    if folder.exists():
+        raise DataError(f"{month} is already published in {folder}; a published month is never overwritten.")
+    data = load_all(data_dir, cfg)
+    results = compute_all(data, cfg, month)
+    (folder / "inputs").mkdir(parents=True)
+    for name in INPUT_FILES:
+        shutil.copy2(Path(data_dir) / name, folder / "inputs" / name)
+    shutil.copy2(config_path, folder / "config.yaml")
+    fingerprints = file_fingerprints(folder / "inputs")
+    (folder / "fingerprints.json").write_text(json.dumps(fingerprints, indent=2), encoding="utf-8")
+    manifest = {"month": month, "engine_version": ENGINE_VERSION, "git_commit": git_commit(),
+                "published_at": pd.Timestamp.now().isoformat(timespec="seconds")}
+    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    payload = dict(results, input_fingerprints=fingerprints)
+    (folder / "results.json").write_text(json.dumps(to_jsonable(payload), indent=2, ensure_ascii=False),
+                                         encoding="utf-8")
+    return results
+
+
+LOCKED_HEADLINE = ["reduction", "range_low", "range_high", "baseline_min_per_doc", "month_min_per_doc",
+                   "cohort_size"]
+LOCKED_OFFICE = ["reduction", "baseline_minutes", "baseline_docs", "month_minutes", "month_docs"]
+
+
+def locked_figures(results_json):
+    """The figures compared for restatements, as a flat dict {name: value}, from JSON-form results."""
+    figures = {f"Headline {k}": results_json["headline"][k] for k in LOCKED_HEADLINE}
+    for row in results_json["offices"]:
+        for k in LOCKED_OFFICE:
+            figures[f"{row['office']} {k}"] = row[k]
+    for bridge in ["tilen_bridge", "ivo_bridge"]:
+        for row in results_json[bridge]:
+            figures[f"Bridge {row['step']} reduction"] = row["reduction"]
+    return figures
+
+
+def restatements(data, cfg, reported_dir, tolerance=1e-9):
+    """Compare every published month with a recomputation from the current files.
+
+    Returns a list of {month, figure, published, recomputed} for every figure that changed.
+    """
+    changes = []
+    for month in published_months(reported_dir):
+        published = json.loads((Path(reported_dir) / month / "results.json").read_text(encoding="utf-8"))
+        recomputed = to_jsonable(compute_all(data, cfg, month))
+        old, new = locked_figures(published), locked_figures(recomputed)
+        for figure in old:
+            if abs((old[figure] or 0) - (new.get(figure) or 0)) > tolerance:
+                changes.append({"month": month, "figure": figure,
+                                "published": old[figure], "recomputed": new.get(figure)})
+    return changes
+
+
+def process_upload(uploads, data_dir, reported_dir, cfg, config_path):
+    """The "Update monthly data" flow.
+
+    uploads: {file name: bytes}. Required: Cloud export, documents register, payroll; optional:
+    accountants.csv, task_codes.csv. Files not uploaded (v3, and the optional ones) are kept from
+    data_dir. The files are validated in a staging folder; data_dir and reported/ are only changed
+    when there are no errors. Returns {published, month, errors, warnings, restatements}.
+    """
+    outcome = {"published": False, "month": None, "errors": [], "warnings": [], "restatements": []}
+    unknown = sorted(set(uploads) - set(UPLOAD_REQUIRED + UPLOAD_OPTIONAL))
+    missing = [name for name in UPLOAD_REQUIRED if name not in uploads]
+    if unknown:
+        outcome["errors"].append(f"Unexpected file names: {', '.join(unknown)}.")
+    if missing:
+        outcome["errors"].append(f"Required files not uploaded: {', '.join(missing)}.")
+    if outcome["errors"]:
+        return outcome
+
+    with tempfile.TemporaryDirectory() as staging:
+        staging = Path(staging)
+        for name in INPUT_FILES:
+            if name in uploads:
+                (staging / name).write_bytes(uploads[name])
+            else:
+                shutil.copy2(Path(data_dir) / name, staging / name)
+        check = validate_inputs(staging, cfg)
+        outcome["errors"], outcome["warnings"], outcome["month"] = check["errors"], check["warnings"], check["month"]
+        if not outcome["errors"] and check["month"] in published_months(reported_dir):
+            outcome["errors"].append(f"{month_label(check['month'])} is already published. "
+                                     f"Upload the next month's export.")
+        if outcome["errors"]:
+            return outcome
+        outcome["restatements"] = restatements(check["data"], cfg, reported_dir)
+        for name in uploads:
+            shutil.copy2(staging / name, Path(data_dir) / name)
+    publish_month(data_dir, cfg, config_path, reported_dir, outcome["month"])
+    outcome["published"] = True
+    return outcome
+
+
+# ---------------------------------------------------------------------------
+# 13. Everything together + command line
 # ---------------------------------------------------------------------------
 
 def compute_all(data, cfg, month=None):
@@ -940,6 +1220,7 @@ def compute_all(data, cfg, month=None):
         "coverage": coverage(data, cfg, month),
         "carry_over": carry_over(data, cfg),
         "operations": operations_comparison(data, cfg, month),
+        "operations_sentence": operations_sentence(operations_comparison(data, cfg, month)),
         "data_checks": data_checks(data, cfg, month),
     }
 
@@ -975,22 +1256,36 @@ def write_outputs(results, fingerprints, out_dir):
 
 
 def main(argv=None):
-    """Command line: python kpi.py --data data/ --out out/ [--month 2026-09] [--config config.yaml]."""
+    """Command line: python kpi.py --data data/ --out out/ [--month YYYY-MM] [--publish]."""
     parser = argparse.ArgumentParser(description="Compute the Mira KPI from the raw exports.")
     parser.add_argument("--data", default="data", help="folder with the six input files")
     parser.add_argument("--out", default="out", help="folder for results.json and CSV tables")
     parser.add_argument("--config", default="config.yaml")
-    parser.add_argument("--month", default=None, help="month to report, YYYY-MM (default: contract month)")
+    parser.add_argument("--month", default=None, help="month to report, YYYY-MM (default: latest loaded month)")
+    parser.add_argument("--publish", action="store_true", help="lock the loaded month in reported/YYYY-MM/")
+    parser.add_argument("--reported", default="reported", help="folder with one locked folder per month")
     args = parser.parse_args(argv)
 
     cfg = load_config(args.config)
-    data = load_all(args.data, cfg)
-    results = compute_all(data, cfg, args.month)
+    check = validate_inputs(args.data, cfg)
+    if check["errors"]:
+        raise SystemExit("Errors, nothing computed:\n- " + "\n- ".join(check["errors"]))
+    data = check["data"]
+    month = args.month or check["month"]
+    results = compute_all(data, cfg, month)
     write_outputs(results, file_fingerprints(args.data), args.out)
     h = results["headline"]
-    print(f"{month_label(results['month'])}: reduction {h['reduction']:.2%} "
+    print(f"{month_label(month)}: reduction {h['reduction']:.2%} "
           f"(range {h['range_low']:.2%} to {h['range_high']:.2%}), cohort {h['cohort_size']}. "
           f"Results written to {Path(args.out)}")
+    for warning in check["warnings"]:
+        print(f"Warning – {warning['check']}: {warning['message']}")
+    for change in restatements(data, cfg, args.reported):
+        print(f"Restatement – {change['month']} {change['figure']}: "
+              f"published {change['published']}, now {change['recomputed']}")
+    if args.publish:
+        publish_month(args.data, cfg, args.config, args.reported, check["month"])
+        print(f"Published {month_label(check['month'])} to {Path(args.reported) / check['month']}")
 
 
 if __name__ == "__main__":

@@ -21,6 +21,17 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Payroll view shows I0 (all staff) and I3 (38 accountants), each labelled with its population.
 - Charts use the dataviz reference palette (blue / aqua / orange slots, gray for reference lines); light theme forced in `.streamlit/config.toml`; Streamlit usage statistics off (local by default).
 
+- Monthly update (`process_upload`): files are validated in a temporary staging folder; data/ and reported/ change only when there are no errors, so a failed upload never changes what is shown.
+- Loaded month = latest month in the payroll file; Cloud, documents (posted) and payroll must all cover every month up to it and nothing after it, otherwise "inconsistent periods" error.
+- Files not uploaded (v3 always; accountants.csv and task_codes.csv when not supplied) are kept from data/; the confirmation says which month was loaded.
+- A successful upload replaces the uploaded files in data/ (data/ is the "current" folder, as the plan allows technical users to replace files there); locked copies live in reported/YYYY-MM/inputs/.
+- If data/ fails validation, the app shows the last published month from its archived inputs with a red error naming the problems; never a silent fallback to bundled data.
+- A published month is never overwritten: publishing the same month again is an error.
+- Restatement = any locked figure (headline, office minutes/docs/reductions, both bridges) differing from a recomputation on the current files; it is a warning (does not block), and the pages show recomputed values next to a table of published vs recomputed.
+- reported/YYYY-MM/ holds inputs/, fingerprints.json, config.yaml, manifest.json (engine version, git commit, publish time) and results.json; the timestamp is kept out of results.json so reruns compare cleanly.
+- reported/2026-09/ is generated with `python kpi.py --data data/ --publish` after the stage 3 engine commit, so its manifest names that commit.
+- Banner now includes "New task codes": codes not in task_codes.csv, or used for the first time in the month (bundled September: 219 and 402).
+
 ## Interpretations (each confirmed by matching a section 7 value)
 - T3 human-touch: auto-posted e-invoices (`einvoice_xml` + `mira`) removed from the denominator; time unchanged.
 - Ivo I0: all-staff paid hours x 60 / all incoming invoices not auto-posted (any owner); I1 cohort; I2 + bank lines; I3 + auto-posted.
@@ -37,7 +48,8 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 
 ## Deferred / flags
 - Page 1 banner currently uses two checks (coverage: 7 person-months; low-confidence auto-posting: 164). The rest of 5.9 is added in stages 3 and 7.
-- Section 7 "Lock check" and "Synthetic October" tests are added in stage 3 (need upload and locking code).
+- Synthetic October fixture is a deterministic generator (tests/fixtures/october.py) that builds the full upload files from the bundled data plus a shifted copy of September, instead of committing ~5 MB of CSVs. `python tests/fixtures/october.py --variant ok --out october_upload/` writes files to try the upload in the app.
+- In the synthetic October, Cloud entries and documents are September shifted by 30 days, so the October vs September comparison is ~0% by construction; it tests the path, not a real result.
 - Carry-over warning rule ("well above the rolling norm") is a config margin (5 pp) – to be implemented in stage 7; value is my choice, not in the plan.
-- Clock-change test uses an in-memory Cloud snippet in stage 1; the October fixture in stage 3 will repeat it end to end.
+- Clock change is tested twice: an in-memory snippet (test_kpi.py) and end to end in the October fixture (entries from 25 Oct at +01:00, one at 23:50+01:00 on 26 Oct, dated 26 Oct).
 - The bundled Cloud file has no +01:00 timestamps (export ends 2026-10-02 but holds September only).
