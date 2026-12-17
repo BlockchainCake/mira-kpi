@@ -836,6 +836,27 @@ def payroll_view(ivo):
     }
 
 
+def count_by_month(months):
+    """['2026-08', '2026-08', '2026-09'] -> '2 in August 2026, 1 in September 2026'."""
+    counts = months.value_counts().sort_index()
+    return ", ".join(f"{n} in {month_label(m)}" for m, n in counts.items())
+
+
+def office_notes(offices, cfg):
+    """One sentence for each office whose reduction is below the configured level (Group excluded)."""
+    notes = []
+    for code, name in cfg["offices"].items():
+        value = offices.loc[code, "reduction"]
+        if value >= cfg["page1"]["low_reduction_note_below"]:
+            continue
+        if value >= 0:
+            what = "shows almost no reduction"
+        else:
+            what = "shows more time per document than in summer"
+        notes.append(f"{name} {what}. See 'Where Mira needs a human'.")
+    return notes
+
+
 def data_checks(data, cfg, month):
     """Data checks for the banner: list of {check, status, count, message}.
 
@@ -848,8 +869,8 @@ def data_checks(data, cfg, month):
         "check": "Coverage",
         "status": "warning" if len(flagged) else "ok",
         "count": len(flagged),
-        "message": (f"{len(flagged)} cohort person-months have no time entries or logged hours below "
-                    f"{cfg['checks']['coverage_min_share']:.0%} of paid hours."),
+        "message": (f"{len(flagged)} cohort person-months ({count_by_month(flagged['month'])}) have no "
+                    f"time entries or logged hours below {cfg['checks']['coverage_min_share']:.0%} of paid hours."),
     })
     low = review_list_low_confidence_einvoices(mira_documents(data, cfg), cfg)
     checks.append({
@@ -898,6 +919,7 @@ def compute_all(data, cfg, month=None):
         "available_months": available_months(data, cfg),
         "trend": trend(data, cfg, month),
         "offices": offices,
+        "office_notes": office_notes(offices, cfg),
         "tilen_bridge": tilen_bridge(data, cfg, month),
         "ivo_bridge": ivo,
         "payroll_view": payroll_view(ivo),

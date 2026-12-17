@@ -35,6 +35,9 @@ scenarios:
   fixed_offset_minutes: 7.5     # "subtract 7.5 min per v3 entry" stopwatch treatment
   queue_filters: [all, noted, mira]
 
+page1:
+  low_reduction_note_below: 0.05   # office reductions below this get a one-line note under the office table
+
 target:
   value: 0.30
   label: "September 2026 contract target (clause 7.3)"

@@ -16,6 +16,8 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Workload panel: every column header carries its population ("38 accountants" / "all staff"); no ratio mixes them; a one-line note under the panel explains why (`WORKLOAD_POPULATION_NOTE`).
 - Trend chart shows the agreed measure only (stable cohort of the selected month). Raw Cloud minutes are never plotted next to the v3 baseline (that raw-vs-rounded comparison is how the slide's 31.4% overstated); they appear only in the month-over-month view against other Cloud months (`operations_comparison`, both-months cohort).
 - Month selector lists the contract month plus later months that have Cloud entries (`available_months`); on bundled data only September 2026.
+- Office notes: an office whose reduction is below `page1.low_reduction_note_below` (5%) gets one line under the office table (`office_notes`); on bundled data only Belgrade (0.99%).
+- Coverage banner names the months of the flagged person-months ("5 in August 2026, 2 in September 2026"), so earlier-month flags don't read as this month's problems.
 - Payroll view shows I0 (all staff) and I3 (38 accountants), each labelled with its population.
 - Charts use the dataviz reference palette (blue / aqua / orange slots, gray for reference lines); light theme forced in `.streamlit/config.toml`; Streamlit usage statistics off (local by default).
 

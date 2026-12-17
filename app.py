@@ -170,11 +170,13 @@ def show_offices(results):
         "Office": [office_name(code) for code in offices.index],
         "Accountants in cohort": offices["cohort_size"].astype(int),
         "Reduction vs summer": [pct(v) for v in offices["reduction"]],
-        "Min per document, summer": offices["baseline_min_per_doc"].round(2),
-        "Min per document, this month": offices["month_min_per_doc"].round(2),
-        "Documents this month": offices["month_docs"].astype(int),
+        "Min per document, summer": [f"{v:.2f}" for v in offices["baseline_min_per_doc"]],
+        "Min per document, this month": [f"{v:.2f}" for v in offices["month_min_per_doc"]],
+        "Documents this month": [f"{int(n):,}" for n in offices["month_docs"]],
     })
     st.dataframe(table, hide_index=True, width="stretch")
+    for note in results["office_notes"]:
+        st.markdown(f"**{note}**")
     st.caption("Group = pooled totals of all offices (not an average of office percentages). "
                "Documents follow the office of their owner.")
 

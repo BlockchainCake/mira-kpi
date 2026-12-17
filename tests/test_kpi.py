@@ -338,5 +338,11 @@ def test_payroll_view(data, cfg):
 def test_data_checks_for_banner(data, cfg):
     checks = {c["check"]: c for c in kpi.data_checks(data, cfg, SEPT)}
     assert checks["Coverage"]["count"] == 7
+    assert "(5 in August 2026, 2 in September 2026)" in checks["Coverage"]["message"]
     assert checks["Low-confidence auto-posting"]["count"] == 164
     assert all(c["status"] == "warning" for c in checks.values())
+
+
+def test_office_notes(data, cfg):
+    notes = kpi.office_notes(kpi.kpi_by_office(data, cfg, SEPT), cfg)
+    assert notes == ["Belgrade shows almost no reduction. See 'Where Mira needs a human'."]
