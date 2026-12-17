@@ -1,5 +1,14 @@
 # Mira KPI for Bilanca Plus
 
+## Deliverables
+
+- [`REPORT.md`](REPORT.md): the full report on the 31.4% letter: the answer, how sure we are, and why the numbers differ.
+- [`CEO_RECOMMENDATION.md`](CEO_RECOMMENDATION.md): the one-page recommendation for Monday's decision.
+- [`WALKTHROUGH.md`](WALKTHROUGH.md): a 3-minute guided tour of the dashboard.
+- [`AI_USAGE.md`](AI_USAGE.md): how AI was used to produce this work, and how its output was checked.
+
+## The tool
+
 A small local tool that Bilanca Plus opens every month to see whether Mira saves accountant time per
 document, where Mira still needs a person, and whether the number can be trusted. Every number comes
 from one deterministic Python module (`kpi.py`) and every rule from `config.yaml`, so anyone can rerun

@@ -56,7 +56,7 @@ including e-invoices that Mira posted automatically without anyone opening them.
 documents, and excluding them would credit Mira only for the work it did not take over.
 
 The **human-touch** version (auto-posted e-invoices left out) is shown separately as a definition
-choice: 2.4% for September *(bundled data)*. It is not a correction of the agreed measure.
+choice: 2.4% for September *(bundled data)*. It is not a correction of the proposed measure.
 
 ## 5. Making the old and new time apps comparable
 
@@ -110,9 +110,9 @@ unless stated. *(bundled data values.)*
    against the 8.26 baseline.
    *Not in the range:* it answers a different question (what if September had summer's mix?) and
    removes a real change in workload.
-3. **June-July baseline only: 9.56%.** The agreed measure with August left out of the baseline.
+3. **June-July baseline only: 9.56%.** The proposed measure with August left out of the baseline.
    *Not in the range:* the contract baseline is June to August.
-4. **Documents by arrival date: 14.48%.** The agreed measure, but documents are counted in the month
+4. **Documents by arrival date: 14.48%.** The proposed measure, but documents are counted in the month
    they arrived, including ones not yet posted (19,711 in summer, 8,334 in September).
    *Not in the range:* the contract and the method count processed (posted) documents.
 5. **Payroll per document: 17.80%.** Cohort paid hours ÷ all cohort documents (Ivo bridge, step I3).
@@ -143,5 +143,5 @@ unless stated. *(bundled data values.)*
 3. Whether the 30% target applies only to September 2026 (as clause 7.3 says) or is extended to later
    months; until agreed, it is shown as a historical reference after September.
 4. How the range is reported alongside the headline.
-5. The safeguards proposed on the "Where Mira needs a human" page (always check Serbian scans; no
+5. The safeguards proposed on the "Where Mira needs a human" page (on Serbian scans, ignore Mira's confidence and check amount, tax ID and VAT; no
    auto-posting of e-invoices below 0.90 confidence). They are proposals, not yet agreed.

@@ -119,12 +119,12 @@ def target_chart(headline):
     """Horizontal bar: the reduction, its scenario range, and the target line."""
     fig = go.Figure()
     fig.add_trace(go.Bar(
-        x=[headline["reduction"] * 100], y=["Agreed measure"], orientation="h",
+        x=[headline["reduction"] * 100], y=["Proposed measure"], orientation="h",
         marker_color=BLUE, width=0.45, name="Reduction",
         hovertemplate="Reduction: %{x:.1f}%<extra></extra>",
     ))
     fig.add_trace(go.Scatter(
-        x=[headline["range_low"] * 100, headline["range_high"] * 100], y=["Agreed measure"] * 2,
+        x=[headline["range_low"] * 100, headline["range_high"] * 100], y=["Proposed measure"] * 2,
         mode="lines+markers", line=dict(color="#191919", width=2), marker=dict(size=8, symbol="line-ns-open"),
         name="Range (9 scenarios)", hovertemplate="Scenario range: %{x:.1f}%<extra></extra>",
     ))
@@ -162,14 +162,14 @@ def show_headline(results):
 
 
 def trend_chart(trend):
-    """Minutes per document by month on the agreed measure, with the summer baseline average."""
+    """Minutes per document by month on the proposed measure, with the summer baseline average."""
     months = [kpi.month_label(m) for m in trend["month"]]
     fig = go.Figure()
     fig.add_trace(go.Scatter(
-        x=months, y=trend["agreed_min_per_doc"], mode="lines+markers", name="Agreed measure",
+        x=months, y=trend["proposed_min_per_doc"], mode="lines+markers", name="Proposed measure",
         line=dict(color=BLUE, width=2), marker=dict(size=9),
         customdata=trend["source"],
-        hovertemplate="%{x}<br>%{y:.2f} min per document<br>Time source: %{customdata}<extra>Agreed measure</extra>",
+        hovertemplate="%{x}<br>%{y:.2f} min per document<br>Time source: %{customdata}<extra>Proposed measure</extra>",
     ))
     fig.add_trace(go.Scatter(
         x=months, y=trend["baseline_min_per_doc"], mode="lines", name="Summer baseline (Jun–Aug average)",
@@ -266,7 +266,7 @@ def show_payroll(results):
                        f"{step['month_min_per_doc']:.1f} this month.")
     st.markdown(view["why_different"])
     st.caption("Paid hours include all work, not only documents, so this view is a cross-check, "
-               "not the agreed measure.")
+               "not the proposed measure.")
 
 
 def page_this_month(results):
@@ -537,13 +537,13 @@ def show_method_and_downloads(results, folder):
 def page_how_calculated(results, folder):
     """Page 4: both September bridges, the range, cross-checks, settings, method, downloads."""
     st.header(f"How it's calculated: {kpi.month_label(results['month'])}")
-    st.markdown("The agreed measure is **recorded minutes on document codes 210 to 219 per posted "
+    st.markdown("The proposed measure is **recorded minutes on document codes 210 to 219 per posted "
                 "document**, for the accountants employed throughout, with each new-app (Cloud) entry "
                 "rounded up to 15 minutes so it is measured like the old app (v3). The two tables below "
                 "start from the two numbers already in circulation and change **one thing per row**, "
                 "so every step can be checked.")
     show_bridge("From the board slide's 31.4% (Tilen's method)",
-                "Read top to bottom. T2 is the agreed measure; T3 is a definition choice shown for "
+                "Read top to bottom. T2 is the proposed measure; T3 is a definition choice shown for "
                 "comparison, not a correction.",
                 results["tilen_bridge"])
     show_bridge("From Ivo's payroll number (-12.0%)",

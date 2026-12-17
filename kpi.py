@@ -332,7 +332,7 @@ TILEN_STEPS = [
      dict(include_queue=False, stopwatch="raw", doc_scope="all")),
     ("T1", "+ code 219 (Mira queue)",
      dict(include_queue=True, stopwatch="raw", doc_scope="all")),
-    ("T2", "+ Cloud rounded up to 15 min (same stopwatch as v3) = agreed measure",
+    ("T2", "+ Cloud rounded up to 15 min (same stopwatch as v3) = proposed measure",
      dict(include_queue=True, stopwatch="grid", doc_scope="all")),
     ("T3", "Definition choice: human-touch documents only (auto-posted e-invoices out)",
      dict(include_queue=True, stopwatch="grid", doc_scope="human_touch")),
@@ -362,9 +362,9 @@ TILEN_WHY = {
           "work; leaving it out makes September look faster than it was.",
     "T2": "Rounds each Cloud entry up to 15 minutes, as v3 entries were. In the Zagreb pilot, {fit} of "
           "{pairs} matched entries fit 'v3 = Cloud rounded up to 15 min', so raw Cloud minutes are not "
-          "comparable with the summer baseline. This is the agreed measure.",
+          "comparable with the summer baseline. This is the proposed measure.",
     "T3": "A definition choice, not a correction: counts only documents a person handled, so auto-posted "
-          "e-invoices drop out of September. Shown so both parties see its effect; the agreed measure "
+          "e-invoices drop out of September. Shown so both parties see its effect; the proposed measure "
           "keeps all posted documents.",
 }
 
@@ -381,7 +381,7 @@ IVO_WHY = {
     "I4": "Replaces paid hours with all time the accountants recorded (every task code), with each Cloud "
           "entry rounded up to 15 minutes like v3, so both periods use the same stopwatch.",
     "I5": "Keeps only document codes 210-219, on the same 15-minute grid. Both bridges land on the "
-          "same agreed measure (T2).",
+          "same proposed measure (T2).",
 }
 
 
@@ -400,7 +400,7 @@ def pilot_fit_text(data, cfg):
 
 
 def tilen_bridge(data, cfg, month):
-    """From Tilen's 31.4% to the agreed measure, one rule change at a time."""
+    """From Tilen's 31.4% to the proposed measure, one rule change at a time."""
     rows = []
     for step, description, options in TILEN_STEPS:
         table = kpi_by_office(data, cfg, month, **options)
@@ -433,7 +433,7 @@ def payroll_per_doc(data, cfg, month, people, doc_types, include_auto_posted):
 
 
 def ivo_bridge(data, cfg, month):
-    """From Ivo's payroll number (-12%) to the agreed measure, one change at a time.
+    """From Ivo's payroll number (-12%) to the proposed measure, one change at a time.
 
     I0-I3 use paid hours; I4-I5 replace paid time with recorded document time (lands on T2).
     """
@@ -453,8 +453,8 @@ def ivo_bridge(data, cfg, month):
     rows = [{"step": s, "description": d, **values} for s, d, values in steps]
     rows.append({"step": "I4", "description": "All recorded time (every task code), Cloud rounded up to 15 min",
                  **recorded_time_per_doc(data, cfg, month, cohort)})
-    agreed = kpi_by_office(data, cfg, month, include_queue=True, stopwatch="grid", doc_scope="all")
-    rows.append(bridge_row("I5", "Only codes 210-219, same grid (= T2, agreed measure)", agreed))
+    proposed = kpi_by_office(data, cfg, month, include_queue=True, stopwatch="grid", doc_scope="all")
+    rows.append(bridge_row("I5", "Only codes 210-219, same grid (= T2, proposed measure)", proposed))
     i0 = rows[0]
     invoices_in_month = data["documents"][(data["documents"]["doc_type"] == "incoming_invoice")
                                           & (data["documents"]["month"] == month)]
@@ -621,7 +621,7 @@ def cross_check_summer_mix(data, cfg, month):
 
 
 def cross_check_short_baseline(data, cfg, month):
-    """The agreed measure with a June-July baseline only."""
+    """The proposed measure with a June-July baseline only."""
     short_cfg = dict(cfg, baseline_months=cfg["cross_checks"]["short_baseline_months"])
     group = kpi_by_office(data, short_cfg, month).loc["Group"]
     return {"baseline_min_per_doc": group["baseline_min_per_doc"],
@@ -629,7 +629,7 @@ def cross_check_short_baseline(data, cfg, month):
 
 
 def cross_check_arrival_date(data, cfg, month):
-    """The agreed measure with documents counted by arrival month, including not-yet-posted ones."""
+    """The proposed measure with documents counted by arrival month, including not-yet-posted ones."""
     people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
     docs = data["documents"]
     docs = docs[docs["owner_id"].isin(people) & docs["doc_type"].isin(cfg["documents"]["types"])]
@@ -677,11 +677,11 @@ CROSS_CHECKS = [
      "Answers a different question (what if September had summer's mix?) and removes a real change "
      "in workload."),
     ("June-July baseline only", cross_check_short_baseline,
-     "The agreed measure with August left out of the baseline.",
+     "The proposed measure with August left out of the baseline.",
      "The contract baseline is June to August (clause 7.3); dropping a month is a sensitivity test, "
      "not the contract measure."),
     ("Documents by arrival date", cross_check_arrival_date,
-     "The agreed measure, but documents counted in the month they arrived, including ones not yet "
+     "The proposed measure, but documents counted in the month they arrived, including ones not yet "
      "posted.",
      "The contract and the method count processed (posted) documents; arrival counting includes work "
      "not yet done."),
@@ -938,7 +938,7 @@ def available_months(data, cfg):
 
 
 def trend(data, cfg, month):
-    """Minutes per document by month on the agreed measure, for the Page 1 trend chart.
+    """Minutes per document by month on the proposed measure, for the Page 1 trend chart.
 
     v3 in baseline months, Cloud rounded up to 15 min afterwards; stable cohort of the selected month.
     Raw Cloud minutes are deliberately not included: next to the v3 baseline they invite the
@@ -960,7 +960,7 @@ def trend(data, cfg, month):
             "month": m,
             "source": "Cloud, rounded up to 15 min" if on_cloud else "v3",
             "documents": docs,
-            "agreed_min_per_doc": time[minutes_col].sum() / docs,
+            "proposed_min_per_doc": time[minutes_col].sum() / docs,
             "baseline_min_per_doc": baseline,
         })
     return pd.DataFrame(rows)
@@ -1033,7 +1033,7 @@ def describe_change(change):
 
 
 def workload_sentence(panel, cohort_size):
-    """Explains 'faster per document but more hours in total', naming the population in every clause."""
+    """Explains 'time per document fell but higher volume more than offset it', naming the population in every clause."""
     who = cohort_label(cohort_size)
     group = panel.loc["Group"]
     docs = group[f"Documents ({who}): change vs summer avg"]
@@ -1042,7 +1042,7 @@ def workload_sentence(panel, cohort_size):
     text = (f"For the {who}, documents {describe_change(docs)} and document hours "
             f"{describe_change(hours)} vs the summer average")
     if docs > hours > 0:
-        text += ": faster per document, but more hours in total."
+        text += ": average recorded time per document fell, but higher volume more than offset the improvement."
     else:
         text += "."
     text += f" Separately, overtime for {ALL_STAFF} (payroll) {describe_change(overtime)} vs the summer average."
@@ -1219,7 +1219,7 @@ def safeguards(data, cfg, month):
     low = einvoices[einvoices["mira_confidence"] < threshold]
     high = einvoices[einvoices["mira_confidence"] >= threshold]
     return [
-        {"safeguard": "Always have a person check Serbian scans",
+        {"safeguard": "On Serbian scans, ignore Mira's confidence and check amount, tax ID and VAT",
          "evidence": (f"Scans with Mira confidence {threshold:.2f} or higher, {len(cohort)} accountants: "
                       f"{int(serbian['corrected'].sum())} of {len(serbian)} Serbian scans were corrected "
                       f"({serbian['corrected'].mean():.0%}), against {int(others['corrected'].sum())} of "

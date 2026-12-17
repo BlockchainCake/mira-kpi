@@ -98,7 +98,7 @@ def test_grid_only(data, cfg):
 
 
 def test_t2_headline_by_office(data, cfg):
-    """Default config = agreed measure (codes 210-219, grid, all posted documents)."""
+    """Default config = proposed measure (codes 210-219, grid, all posted documents)."""
     table = kpi.kpi_by_office(data, cfg, SEPT)
     assert pct(table.loc["Group", "reduction"]) == pytest.approx(11.79, abs=PP)
     assert pct(table.loc["LJ", "reduction"]) == pytest.approx(12.70, abs=PP)
@@ -300,8 +300,8 @@ def test_available_months(data, cfg):
 def test_trend(data, cfg):
     table = kpi.trend(data, cfg, SEPT).set_index("month")
     assert list(table.index) == ["2026-06", "2026-07", "2026-08", SEPT]
-    # September on the agreed measure equals T2's month value
-    assert table.loc[SEPT, "agreed_min_per_doc"] == pytest.approx(57_750 / 7_926)
+    # September on the proposed measure equals T2's month value
+    assert table.loc[SEPT, "proposed_min_per_doc"] == pytest.approx(57_750 / 7_926)
     # raw Cloud minutes never appear next to the v3 baseline
     assert not any("raw" in column for column in table.columns)
     assert table["source"].tolist() == ["v3", "v3", "v3", "Cloud, rounded up to 15 min"]
