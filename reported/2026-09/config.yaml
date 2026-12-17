@@ -1,0 +1,52 @@
+# Every measurement rule for the Mira KPI lives here (BUILD_PLAN.md section 4).
+# Change a value here, not in kpi.py.
+
+offices:            # display order; the group total is added after these
+  LJ: Ljubljana
+  ZG: Zagreb
+  BG: Belgrade
+
+cohort:
+  roles: [accountant, senior_accountant]
+  # Summer comparison: "stable people" = employed from the first baseline day
+  # to the last day of the measured month.
+
+baseline_months: ["2026-06", "2026-07", "2026-08"]
+contract_month: "2026-09"
+
+time:
+  cloud_start: "2026-09-01"     # Cloud entries before this date are ignored (v3 is system of record)
+  doc_codes: [210, 211, 212, 213, 214, 215, 216, 217, 218]
+  queue_code: 219
+  include_queue: true           # false reproduces Tilen's method
+  stopwatch: grid               # grid = round each Cloud entry up to grid_minutes; raw = Tilen
+  grid_minutes: 15
+
+documents:
+  types: [incoming_invoice, bank_line]
+  scope: all                    # all = incl. auto-posted e-invoices; human_touch = without them
+
+pilot:                          # Zagreb pilot: both apps in use, v3 is system of record
+  office: ZG
+  start: "2026-08-18"
+  end: "2026-08-28"
+
+scenarios:
+  fixed_offset_minutes: 7.5     # "subtract 7.5 min per v3 entry" stopwatch treatment
+  queue_filters: [all, noted, mira]
+
+page1:
+  low_reduction_note_below: 0.05   # office reductions below this get a one-line note under the office table
+
+target:
+  value: 0.30
+  label: "September 2026 contract target (clause 7.3)"
+
+quality:
+  confidence_bands: [0.80, 0.90]   # gives < 0.80, 0.80 to 0.89, >= 0.90
+  auto_post_threshold: 0.90
+
+checks:
+  grid_share_max: 0.20          # warn if more Cloud entries than this are exact multiples of 15 min
+  coverage_min_share: 0.20      # warn if logged hours < this share of paid hours
+  carry_over_margin: 0.05       # warn if carry-over exceeds the rolling norm by more than this
