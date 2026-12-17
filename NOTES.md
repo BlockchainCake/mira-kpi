@@ -40,6 +40,9 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Downloads: results.json and a zip of all CSV tables, from `export_files`, the same files the CLI writes.
 - Locked months keep their own config and engine version. The lock check reruns September from reported/2026-09/inputs/ with the archived config and compares the locked figures (`locked_results`, which needs only settings that existed when the month was locked); restatements use the same function. The test no longer requires the current config.yaml to equal the archived one.
 
+- Ivo bridge I4 corrected (user-agreed): all recorded time, every task code, Cloud rounded up to 15 min like v3 (19.2323 -> 18.0337, 6.23%); the earlier I4 compared raw Cloud with rounded v3 (27.2%), the same trap as the slide. I5 = codes 210-219 on the same grid (= T2).
+- reported/2026-09/ was regenerated after the I4 correction (user decision): September had not been published to the client, so this is a build-time correction, not a restatement. Its manifest names the commit with the corrected engine.
+
 ## Interpretations (each confirmed by matching a section 7 value)
 - T3 human-touch: auto-posted e-invoices (`einvoice_xml` + `mira`) removed from the denominator; time unchanged.
 - Ivo I0: all-staff paid hours x 60 / all incoming invoices not auto-posted (any owner); I1 cohort; I2 + bank lines; I3 + auto-posted.

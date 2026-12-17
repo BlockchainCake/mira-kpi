@@ -377,10 +377,10 @@ IVO_WHY = {
     "I2": "Adds bank lines. They are in Mira's scope and a large share of the accountants' document work.",
     "I3": "Adds auto-posted e-invoices. They are processed documents even though no one opened them. "
           "This is payroll per document.",
-    "I4": "Replaces paid hours (all work) with time recorded on document codes 210-219. September Cloud "
-          "minutes are still raw, so the two periods use different stopwatches.",
-    "I5": "Rounds each Cloud entry up to 15 minutes, as in step T2. Both bridges land on the same "
-          "agreed measure.",
+    "I4": "Replaces paid hours with all time the accountants recorded (every task code), with each Cloud "
+          "entry rounded up to 15 minutes like v3, so both periods use the same stopwatch.",
+    "I5": "Keeps only document codes 210-219, on the same 15-minute grid. Both bridges land on the "
+          "same agreed measure (T2).",
 }
 
 
@@ -450,15 +450,23 @@ def ivo_bridge(data, cfg, month):
          payroll_per_doc(data, cfg, month, cohort, in_scope, True)),
     ]
     rows = [{"step": s, "description": d, **values} for s, d, values in steps]
-    recorded = [
-        ("I4", "Replace paid time with recorded time on codes 210-219 (two stopwatches)",
-         dict(include_queue=True, stopwatch="raw", doc_scope="all")),
-        ("I5", "Same stopwatch: Cloud rounded up to 15 min (= T2, agreed measure)",
-         dict(include_queue=True, stopwatch="grid", doc_scope="all")),
-    ]
-    for step, description, options in recorded:
-        rows.append(bridge_row(step, description, kpi_by_office(data, cfg, month, **options)))
+    rows.append({"step": "I4", "description": "All recorded time (every task code), Cloud rounded up to 15 min",
+                 **recorded_time_per_doc(data, cfg, month, cohort)})
+    agreed = kpi_by_office(data, cfg, month, include_queue=True, stopwatch="grid", doc_scope="all")
+    rows.append(bridge_row("I5", "Only codes 210-219, same grid (= T2, agreed measure)", agreed))
     return add_step_changes(pd.DataFrame(rows), IVO_WHY)
+
+
+def recorded_time_per_doc(data, cfg, month, people):
+    """All recorded minutes (every task code, Cloud on the 15-min grid) per in-scope document."""
+    ts = data["timesheets"]
+    row = {}
+    for name, months in {"baseline": cfg["baseline_months"], "month": [month]}.items():
+        row[f"{name}_minutes"] = ts[ts["person_id"].isin(people) & ts["month"].isin(months)]["minutes_grid"].sum()
+        row[f"{name}_docs"] = len(select_documents(data["documents"], people, months, cfg, scope="all"))
+        row[f"{name}_min_per_doc"] = row[f"{name}_minutes"] / row[f"{name}_docs"]
+    row["reduction"] = reduction(row["baseline_min_per_doc"], row["month_min_per_doc"])
+    return row
 
 
 # ---------------------------------------------------------------------------

@@ -128,7 +128,14 @@ def test_ivo_bridge(data, cfg):
     assert pct(bridge.loc["I1", "reduction"]) == pytest.approx(-10.97, abs=PP)
     assert pct(bridge.loc["I2", "reduction"]) == pytest.approx(9.05, abs=PP)
     assert pct(bridge.loc["I3", "reduction"]) == pytest.approx(17.80, abs=PP)
-    # I5 lands on T2
+    # I4: all recorded time, Cloud on the 15-min grid (one stopwatch, never raw vs rounded)
+    i4 = bridge.loc["I4"]
+    assert (i4["baseline_minutes"], i4["baseline_docs"]) == (371_895, 19_337)
+    assert (i4["month_minutes"], i4["month_docs"]) == (142_935, 7_926)
+    assert i4["baseline_min_per_doc"] == pytest.approx(19.2323, abs=1e-4)
+    assert i4["month_min_per_doc"] == pytest.approx(18.0337, abs=1e-4)
+    assert pct(i4["reduction"]) == pytest.approx(6.23, abs=PP)
+    # I5: only codes 210-219 on the same grid, lands on T2
     assert pct(bridge.loc["I5", "reduction"]) == pytest.approx(11.79, abs=PP)
 
 

@@ -382,7 +382,8 @@ def page_how_calculated(results, folder):
                 "comparison, not a correction.",
                 results["tilen_bridge"])
     show_bridge("From Ivo's payroll number (-12.0%)",
-                "Read top to bottom. I0 to I3 use paid hours; I4 and I5 use recorded time. "
+                "Read top to bottom. I0 to I3 use paid hours; I4 and I5 use recorded time on the same "
+                "15-minute stopwatch. "
                 "I5 lands on the same value as T2.",
                 results["ivo_bridge"])
     st.divider()
