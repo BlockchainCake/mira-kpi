@@ -12,6 +12,13 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Group values are pooled totals (sum minutes / sum documents), never an average of office percentages.
 - `pytest.ini` sets `pythonpath = .` so tests import kpi.py from the repo root.
 
+- app.py does no arithmetic: comparisons ("below target", "rose/fell") and sentences built from numbers live in kpi.py (`headline_sentence`, `workload_sentence`); app.py only formats.
+- Workload panel: every column header carries its population ("38 accountants" / "all staff"); no ratio mixes them; a one-line note under the panel explains why (`WORKLOAD_POPULATION_NOTE`).
+- Trend chart: both series use the selected month's stable cohort; the Cloud-only series starts at Cloud go-live. The month-over-month number itself comes from `operations_comparison` (both-months cohort).
+- Month selector lists the contract month plus later months that have Cloud entries (`available_months`); on bundled data only September 2026.
+- Payroll view shows I0 (all staff) and I3 (38 accountants), each labelled with its population.
+- Charts use the dataviz reference palette (blue / aqua / orange slots, gray for reference lines); light theme forced in `.streamlit/config.toml`; Streamlit usage statistics off (local by default).
+
 ## Interpretations (each confirmed by matching a section 7 value)
 - T3 human-touch: auto-posted e-invoices (`einvoice_xml` + `mira`) removed from the denominator; time unchanged.
 - Ivo I0: all-staff paid hours x 60 / all incoming invoices not auto-posted (any owner); I1 cohort; I2 + bank lines; I3 + auto-posted.
@@ -27,6 +34,7 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Carry-over: arrivals by `received_at` month, in-scope types only, all owners; "not booked" = not posted in the arrival month.
 
 ## Deferred / flags
+- Page 1 banner currently uses two checks (coverage: 7 person-months; low-confidence auto-posting: 164). The rest of 5.9 is added in stages 3 and 7.
 - Section 7 "Lock check" and "Synthetic October" tests are added in stage 3 (need upload and locking code).
 - Carry-over warning rule ("well above the rolling norm") is a config margin (5 pp) – to be implemented in stage 7; value is my choice, not in the plan.
 - Clock-change test uses an in-memory Cloud snippet in stage 1; the October fixture in stage 3 will repeat it end to end.

@@ -282,3 +282,60 @@ def test_cli_writes_results(tmp_path):
     results = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
     assert pct(results["headline"]["reduction"]) == pytest.approx(11.79, abs=PP)
     assert len(results["input_fingerprints"]) == 6
+
+
+# --- Page 1 helpers (stage 2) -------------------------------------------------------------
+
+def test_available_months(data, cfg):
+    assert kpi.available_months(data, cfg) == [SEPT]
+
+
+def test_trend(data, cfg):
+    table = kpi.trend(data, cfg, SEPT).set_index("month")
+    assert list(table.index) == ["2026-06", "2026-07", "2026-08", SEPT]
+    # September on the agreed measure equals T2's month value
+    assert table.loc[SEPT, "agreed_min_per_doc"] == pytest.approx(57_750 / 7_926)
+    # the Cloud-only series starts at Cloud go-live
+    assert table["cloud_raw_min_per_doc"].notna().tolist() == [False, False, False, True]
+    assert table["baseline_min_per_doc"].iloc[0] == pytest.approx(8.2598, abs=1e-4)
+
+
+def test_headline_sentence():
+    assert kpi.headline_sentence(0.1179, 0.30) == (
+        "Recorded time per document is about 12% lower than in summer. Below the 30% target.")
+    assert kpi.headline_sentence(-0.05, 0.30).startswith("Recorded time per document is about 5% higher")
+    assert kpi.headline_sentence(0.31, 0.30).endswith("At or above the 30% target.")
+
+
+def test_target_label(cfg):
+    assert kpi.target_label(cfg, SEPT) == "September 2026 contract target (clause 7.3)"
+    assert "historical reference" in kpi.target_label(cfg, "2026-10")
+
+
+def test_workload_panel_labels_every_population(data, cfg):
+    work = kpi.workload(data, cfg, SEPT)
+    panel = kpi.workload_panel(work, cfg, SEPT, 38)
+    assert list(panel.index) == ["LJ", "ZG", "BG", "Group"]
+    for column in panel.columns:
+        assert ("38 accountants" in column) or ("all staff" in column), column
+    assert pct(panel.loc["Group", "Documents (38 accountants): change vs summer avg"]) == pytest.approx(22.97, abs=PP)
+    assert panel.loc["BG", "Overtime hours (all staff)"] == pytest.approx(152.0)
+
+
+def test_workload_sentence_names_both_populations(data, cfg):
+    panel = kpi.workload_panel(kpi.workload(data, cfg, SEPT), cfg, SEPT, 38)
+    sentence = kpi.workload_sentence(panel, 38)
+    assert "38 accountants" in sentence and "all staff" in sentence
+
+
+def test_payroll_view(data, cfg):
+    view = kpi.payroll_view(kpi.ivo_bridge(data, cfg, SEPT))
+    assert pct(view["original"]["reduction"]) == pytest.approx(-12.00, abs=PP)
+    assert pct(view["corrected"]["reduction"]) == pytest.approx(17.80, abs=PP)
+
+
+def test_data_checks_for_banner(data, cfg):
+    checks = {c["check"]: c for c in kpi.data_checks(data, cfg, SEPT)}
+    assert checks["Coverage"]["count"] == 7
+    assert checks["Low-confidence auto-posting"]["count"] == 164
+    assert all(c["status"] == "warning" for c in checks.values())

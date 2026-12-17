@@ -703,7 +703,167 @@ def operations_comparison(data, cfg, month):
 
 
 # ---------------------------------------------------------------------------
-# 11. Everything together + command line
+# 11. Page 1 helpers: trend, plain-language sentences, workload panel, checks
+# ---------------------------------------------------------------------------
+
+def available_months(data, cfg):
+    """Months that can be reported: the contract month and every later month with Cloud entries."""
+    later = sorted(m for m in set(data["cloud"]["month"]) if m > cfg["contract_month"])
+    return [cfg["contract_month"]] + later
+
+
+def trend(data, cfg, month):
+    """Minutes per document by month, for the trend chart (stable cohort of the selected month).
+
+    agreed_min_per_doc: the agreed measure (v3 in baseline months, Cloud rounded up afterwards).
+    cloud_raw_min_per_doc: same stopwatch, Cloud raw minutes, from Cloud go-live onwards.
+    """
+    options = measure_options(cfg)
+    people = stable_cohort(data["staff"], cfg, month)["accountant_id"]
+    minutes_col = "minutes_grid" if options["stopwatch"] == "grid" else "minutes_raw"
+    first_cloud_month = cfg["time"]["cloud_start"][:7]
+    months = cfg["baseline_months"] + [m for m in available_months(data, cfg) if m <= month]
+    baseline = kpi_by_office(data, cfg, month).loc["Group", "baseline_min_per_doc"]
+
+    rows = []
+    for m in months:
+        time = select_time(data["timesheets"], people, [m], cfg, options["include_queue"])
+        docs = len(select_documents(data["documents"], people, [m], cfg, options["doc_scope"]))
+        on_cloud = m >= first_cloud_month
+        rows.append({
+            "month": m,
+            "source": "Cloud, rounded up to 15 min" if on_cloud else "v3",
+            "documents": docs,
+            "agreed_min_per_doc": time[minutes_col].sum() / docs,
+            "cloud_raw_min_per_doc": time["minutes_raw"].sum() / docs if on_cloud else np.nan,
+            "baseline_min_per_doc": baseline,
+        })
+    return pd.DataFrame(rows)
+
+
+def target_label(cfg, month):
+    """Label of the 30% line: the contract target in the contract month, a reference afterwards."""
+    if month == cfg["contract_month"]:
+        return cfg["target"]["label"]
+    return cfg["target"]["label"] + ", shown as historical reference"
+
+
+def headline_sentence(reduction_value, target):
+    """One plain-language sentence on the headline, e.g. 'about 12% lower ... Below the 30% target.'"""
+    whole = round(abs(reduction_value) * 100)
+    direction = "lower" if reduction_value >= 0 else "higher"
+    first = f"Recorded time per document is about {whole}% {direction} than in summer."
+    if reduction_value >= target:
+        second = f"At or above the {target:.0%} target."
+    else:
+        second = f"Below the {target:.0%} target."
+    return f"{first} {second}"
+
+
+def cohort_label(cohort_size):
+    """Population label for cohort figures, e.g. '38 accountants'."""
+    return f"{cohort_size} accountants"
+
+
+ALL_STAFF = "all staff"
+
+WORKLOAD_POPULATION_NOTE = (
+    "Overtime comes from payroll and covers all staff, including team leads and payroll "
+    "specialists; documents and document hours cover only the accountants in the KPI cohort, "
+    "so the two are never divided into each other."
+)
+
+
+def workload_panel(work, cfg, month, cohort_size):
+    """Per office: the month's documents, document hours and overtime, and change vs summer average.
+
+    Every column name carries its population. No ratio mixes the two populations.
+    """
+    who = cohort_label(cohort_size)
+    columns = {
+        "documents": f"Documents ({who})",
+        "document_hours_grid": f"Document hours ({who})",
+        "overtime_h": f"Overtime hours ({ALL_STAFF})",
+    }
+    rows = []
+    for office in list(cfg["offices"]) + ["Group"]:
+        this_month = work[(work["office"] == office) & (work["month"] == month)].iloc[0]
+        row = {"office": office}
+        for column, label in columns.items():
+            row[label] = this_month[column]
+            row[f"{label}: change vs summer avg"] = change_vs_baseline(work, cfg, month, column, office)
+        rows.append(row)
+    return pd.DataFrame(rows).set_index("office")
+
+
+def describe_change(change):
+    """+0.23 -> 'rose 23%', -0.05 -> 'fell 5%'."""
+    return f"{'rose' if change >= 0 else 'fell'} {abs(change):.0%}"
+
+
+def workload_sentence(panel, cohort_size):
+    """Explains 'faster per document but more hours in total', naming the population in every clause."""
+    who = cohort_label(cohort_size)
+    group = panel.loc["Group"]
+    docs = group[f"Documents ({who}): change vs summer avg"]
+    hours = group[f"Document hours ({who}): change vs summer avg"]
+    overtime = group[f"Overtime hours ({ALL_STAFF}): change vs summer avg"]
+    text = (f"For the {who}, documents {describe_change(docs)} and document hours "
+            f"{describe_change(hours)} vs the summer average")
+    if docs > hours > 0:
+        text += ": faster per document, but more hours in total."
+    else:
+        text += "."
+    text += f" Separately, overtime for {ALL_STAFF} (payroll) {describe_change(overtime)} vs the summer average."
+    return text
+
+
+PAYROLL_DIFFERENCE_LINE = (
+    "Ivo's number divides all staff's paid hours by only the incoming invoices a person touched; "
+    "the corrected number divides the cohort's paid hours by all documents they own, "
+    "including bank lines and auto-posted e-invoices."
+)
+
+
+def payroll_view(ivo):
+    """Ivo's original payroll number (I0) next to the corrected payroll per document (I3)."""
+    steps = ivo.set_index("step")
+    columns = ["description", "baseline_min_per_doc", "month_min_per_doc", "reduction"]
+    return {
+        "original": steps.loc["I0", columns].to_dict(),
+        "corrected": steps.loc["I3", columns].to_dict(),
+        "why_different": PAYROLL_DIFFERENCE_LINE,
+    }
+
+
+def data_checks(data, cfg, month):
+    """Data checks for the banner: list of {check, status, count, message}.
+
+    Stage 2 covers the checks whose numbers already exist; the rest of 5.9 is added later.
+    """
+    checks = []
+    flagged = coverage(data, cfg, month)
+    flagged = flagged[flagged["flagged"]]
+    checks.append({
+        "check": "Coverage",
+        "status": "warning" if len(flagged) else "ok",
+        "count": len(flagged),
+        "message": (f"{len(flagged)} cohort person-months have no time entries or logged hours below "
+                    f"{cfg['checks']['coverage_min_share']:.0%} of paid hours."),
+    })
+    low = review_list_low_confidence_einvoices(mira_documents(data, cfg), cfg)
+    checks.append({
+        "check": "Low-confidence auto-posting",
+        "status": "warning" if len(low) else "ok",
+        "count": len(low),
+        "message": (f"{len(low)} e-invoices were auto-posted below "
+                    f"{cfg['quality']['auto_post_threshold']:.2f} confidence."),
+    })
+    return checks
+
+
+# ---------------------------------------------------------------------------
+# 12. Everything together + command line
 # ---------------------------------------------------------------------------
 
 def compute_all(data, cfg, month=None):
@@ -716,26 +876,38 @@ def compute_all(data, cfg, month=None):
     grid = scenario_grid(data, cfg, month)
     work = workload(data, cfg, month)
     mira_docs = mira_documents(data, cfg)
+    ivo = ivo_bridge(data, cfg, month)
+    panel = workload_panel(work, cfg, month, len(cohort))
+    reduction_value = offices.loc["Group", "reduction"]
     return {
         "month": month,
         "engine_version": ENGINE_VERSION,
         "headline": {
-            "reduction": offices.loc["Group", "reduction"],
+            "reduction": reduction_value,
             "range_low": grid.min().min(),
             "range_high": grid.max().max(),
             "baseline_min_per_doc": offices.loc["Group", "baseline_min_per_doc"],
             "month_min_per_doc": offices.loc["Group", "month_min_per_doc"],
             "target": cfg["target"]["value"],
-            "target_label": cfg["target"]["label"],
+            "target_label": target_label(cfg, month),
+            "is_contract_month": month == cfg["contract_month"],
             "cohort_size": len(cohort),
+            "scenarios": int(grid.size),
+            "sentence": headline_sentence(reduction_value, cfg["target"]["value"]),
         },
+        "available_months": available_months(data, cfg),
+        "trend": trend(data, cfg, month),
         "offices": offices,
         "tilen_bridge": tilen_bridge(data, cfg, month),
-        "ivo_bridge": ivo_bridge(data, cfg, month),
+        "ivo_bridge": ivo,
+        "payroll_view": payroll_view(ivo),
         "scenario_grid": grid,
         "pilot_calibration": pilot_calibration(pairs, cfg),
         "pilot_mean_gap": {"minutes": gap, "pairs": gap_pairs},
         "workload": work,
+        "workload_panel": panel,
+        "workload_sentence": workload_sentence(panel, len(cohort)),
+        "workload_population_note": WORKLOAD_POPULATION_NOTE,
         "volume": {
             "documents_change": change_vs_baseline(work, cfg, month, "documents"),
             "document_hours_change": change_vs_baseline(work, cfg, month, "document_hours_grid"),
@@ -746,6 +918,7 @@ def compute_all(data, cfg, month=None):
         "coverage": coverage(data, cfg, month),
         "carry_over": carry_over(data, cfg),
         "operations": operations_comparison(data, cfg, month),
+        "data_checks": data_checks(data, cfg, month),
     }
 
 
