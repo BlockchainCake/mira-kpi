@@ -367,9 +367,10 @@ def page_mira_needs_human(results):
     st.table(highlight_serbian_scans(quality_matrix(segments)))
     st.caption("Outlined cell: Serbian scans that Mira was at least 90% confident about. Most of them still "
                "needed a correction, which is the evidence for the first safeguard.")
-    st.caption("E-invoices are counts only: an e-invoice that someone opened and accepted is auto-posted "
-               "by definition, so every reviewed e-invoice is a corrected one and a rate would be 100% "
-               "by construction. Other formats keep their rates. Small counts give unstable rates.")
+    st.caption("E-invoices are counts only. Every e-invoice Mira proposed was either corrected by a person "
+               "or auto-posted without being opened; there is no 'opened and accepted' category, so a "
+               "correction rate would be 100% by construction. Other formats keep their rates. Small "
+               "counts give unstable rates.")
     st.subheader("Detail: by office (all staff)")
     office = results["quality_by_office"]
     st.table(pd.DataFrame({
@@ -459,23 +460,23 @@ def signed_pp(value):
     return f"{value * 100:+.1f} pts"
 
 
-def bridge_table(bridge):
+def bridge_table(bridge, month):
     """A bridge as a readable step table: what changed and why, next to its numbers."""
     return pd.DataFrame({
         "Step": bridge["step"],
         "What changed and why": bridge["why"],
         "Summer min per doc": [f"{v:.2f}" for v in bridge["baseline_min_per_doc"]],
-        "September min per doc": [f"{v:.2f}" for v in bridge["month_min_per_doc"]],
+        f"{kpi.month_label(month)} min per doc": [f"{v:.2f}" for v in bridge["month_min_per_doc"]],
         "Reduction": [pct(v) for v in bridge["reduction"]],
         "Change vs previous step": [signed_pp(v) for v in bridge["change_vs_previous"]],
     })
 
 
-def show_bridge(title, intro, bridge):
+def show_bridge(title, intro, bridge, month):
     """One bridge with a heading, a short intro and the step table."""
     st.subheader(title)
     st.markdown(intro)
-    st.table(bridge_table(bridge).set_index("Step"))   # st.table wraps long text; nothing is cut off
+    st.table(bridge_table(bridge, month).set_index("Step"))   # st.table wraps long text; nothing is cut off
 
 
 def show_scenario_grid(results):
@@ -535,22 +536,25 @@ def show_method_and_downloads(results, folder):
 
 
 def page_how_calculated(results, folder):
-    """Page 4: both September bridges, the range, cross-checks, settings, method, downloads."""
+    """Page 4: both bridges for the selected month, the range, cross-checks, settings, method, downloads."""
     st.header(f"How it's calculated: {kpi.month_label(results['month'])}")
     st.markdown("The proposed measure is **recorded minutes on document codes 210 to 219 per posted "
                 "document**, for the accountants employed throughout, with each new-app (Cloud) entry "
                 "rounded up to 15 minutes so it is measured like the old app (v3). The two tables below "
                 "start from the two numbers already in circulation and change **one thing per row**, "
                 "so every step can be checked.")
-    show_bridge("From the board slide's 31.4% (Tilen's method)",
+    month = results["month"]
+    t0 = results["tilen_bridge"]["reduction"][0]
+    i0 = results["ivo_bridge"]["reduction"][0]
+    show_bridge(f"From Tilen's method ({pct(t0)} for {kpi.month_label(month)})",
                 "Read top to bottom. T2 is the proposed measure; T3 is a definition choice shown for "
                 "comparison, not a correction.",
-                results["tilen_bridge"])
-    show_bridge("From Ivo's payroll number (-12.0%)",
+                results["tilen_bridge"], month)
+    show_bridge(f"From Ivo's payroll method ({pct(i0)} for {kpi.month_label(month)})",
                 "Read top to bottom. I0 to I3 use paid hours; I4 and I5 use recorded time on the same "
                 "15-minute stopwatch. "
                 "I5 lands on the same value as T2.",
-                results["ivo_bridge"])
+                results["ivo_bridge"], month)
     st.divider()
     show_scenario_grid(results)
     st.divider()

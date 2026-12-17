@@ -40,7 +40,7 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 - Downloads: results.json and a zip of all CSV tables, from `export_files`, the same files the CLI writes.
 - Locked months keep their own config and engine version. The lock check reruns September from reported/2026-09/inputs/ with the archived config and compares the locked figures (`locked_results`, which needs only settings that existed when the month was locked); restatements use the same function. The test no longer requires the current config.yaml to equal the archived one.
 
-- Ivo bridge I4 corrected (user-agreed): all recorded time, every task code, Cloud rounded up to 15 min like v3 (19.2323 -> 18.0337, 6.23%); the earlier I4 compared raw Cloud with rounded v3 (27.2%), the same trap as the slide. I5 = codes 210-219 on the same grid (= T2).
+- Ivo bridge I4 (user-agreed): all recorded time, every task code, Cloud rounded up to 15 min like v3 (19.2323 -> 18.0337, 6.23%). I5 = codes 210-219 on the same grid (= T2).
 - reported/2026-09/ was regenerated after the I4 correction (user decision): September had not been published to the client, so this is a build-time correction, not a restatement. Its manifest names the commit with the corrected engine.
 
 - Page 2 quality figures are for the selected month (documents posted in it); a selector switches between all staff and the KPI cohort. Safeguard evidence uses the cohort for Serbian scans (220/318 vs 13/216) and all staff for e-invoices (72/164, 9/660), as in section 7.
@@ -51,7 +51,8 @@ Key decisions, interpretations of BUILD_PLAN.md, and flags. One line each.
 ## Interpretations (each confirmed by matching a section 7 value)
 - T3 human-touch: auto-posted e-invoices (`einvoice_xml` + `mira`) removed from the denominator; time unchanged.
 - Ivo I0: all-staff paid hours x 60 / all incoming invoices not auto-posted (any owner); I1 cohort; I2 + bank lines; I3 + auto-posted.
-- Ivo I4 = recorded codes 210-219 raw minutes (equals T1); I5 = same with Cloud on the 15-min grid (equals T2).
+- Ivo I4 = all recorded task time (every code), Cloud rounded up to 15 min like v3 (6.23%); I5 = codes 210-219 on the same grid (equals T2).
+- Incomplete-export check: working days are Monday to Friday, with no holiday calendar.
 - Scenario grid: pilot-gap and 7.5-min treatments subtract the offset from each baseline v3 entry (selected codes) and use raw Cloud minutes; no clipping at zero needed (smallest v3 entry is 15 min).
 - Queue filters: `noted` = non-empty note; `mira` = note contains "mira", case-insensitive.
 - Pilot pairs: pilot office (ZG) entries 18-28 Aug on both sides, unique (person, date, client, task) keys; "fit" = v3 minutes == Cloud rounded up to 15 min.

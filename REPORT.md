@@ -6,7 +6,7 @@
 
 **How sure:** high confidence that the evidence cannot support the 30% claim; moderate confidence in the estimated 12% reduction in recorded time; low confidence in attributing it to Mira alone, because the time-app switch happened on the same day. The 10–14% is a spread across method choices, not a confidence interval.
 
-**The decision doesn't depend on our stopwatch correction.** Even leaving the stopwatch difference unresolved and counting only the queue entries whose notes explicitly mention Mira, the reduction falls to 28.8%, already below the threshold; and the method itself was never agreed in writing.
+**The decision doesn't depend on our stopwatch correction.** Even leaving the stopwatch difference unresolved and counting only the queue entries whose notes explicitly mention Mira, the reduction falls to 28.8%, already below the threshold; and no written agreement on the method appears in the supplied documents.
 
 ## What is going on
 
@@ -31,7 +31,7 @@ Positive = time saved per document. Kept on payroll, Ivo's bridge lands at 17.8%
 
 ## What I built, and for whom
 
-A monthly KPI dashboard (Streamlit) for **Vesna**, which her controller or auditor can rerun from the raw exports with `./run.sh`. It shows the proposed measure with its range, trend and office split; Ivo's payroll view alongside; where Mira needs a human; data checks that would have flagged code 219 in September; and both bridges step by step. A monthly upload validates new exports and locks each published month, so later changes raise a restatement warning. Details: `README.md`, `METHOD.md`.
+A monthly KPI dashboard (Streamlit) for **Vesna**, which her controller or auditor can rerun from the raw exports with `./run.sh`. It shows the proposed measure with its range, trend and office split; Ivo's payroll view alongside; where Mira needs a human; data checks that would have flagged code 219 in September; and both bridges step by step. A monthly upload validates new exports and locks each published month, so later changes raise a restatement warning. Details: `README.md`, `METHOD.md`. It is designed around the three questions Vesna asks each month: is Mira saving time, where is it struggling, and can I trust the number. So it is neutral (no fee language, bad news like Belgrade shown plainly), shows her controller's payroll view next to ours, and warns when the data looks wrong. Streamlit keeps all logic in readable Python that her auditor can rerun.
 
 ## What I assumed
 

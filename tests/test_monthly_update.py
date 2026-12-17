@@ -189,3 +189,42 @@ def test_missing_required_upload_is_rejected(workspace, cfg):
     outcome = kpi.process_upload(files, workspace / "data", workspace / "reported", cfg, CONFIG)
     assert not outcome["published"]
     assert any("payroll_paid_hours.csv" in e for e in outcome["errors"])
+
+
+# --- Review fixes: incomplete exports and payroll duplicates ------------------------------
+
+def truncate_cloud(files, last_day):
+    """Drop October Cloud entries dated after last_day (August and September stay)."""
+    import io
+    import pandas as pd
+    cloud = pd.read_csv(io.BytesIO(files["timesheets_cloud.csv"]), dtype=str, keep_default_na=False)
+    day = cloud["started_at"].str[:10]
+    keep = (day < "2026-10-01") | (day <= last_day)
+    files["timesheets_cloud.csv"] = cloud[keep].to_csv(index=False).encode()
+    return files
+
+
+def test_bundled_data_is_complete(cfg):
+    data = kpi.load_all(ROOT / "data", cfg)
+    assert kpi.check_completeness(data, cfg) == []
+
+
+@pytest.mark.parametrize("last_day", ["2026-10-21", "2026-10-01"])
+def test_truncated_october_timesheet_is_rejected(workspace, cfg, last_day):
+    before = folder_fingerprints(workspace)
+    files = truncate_cloud(build_october(workspace / "upload", "ok", data_dir=workspace / "data"), last_day)
+    outcome = kpi.process_upload(files, workspace / "data", workspace / "reported", cfg, CONFIG)
+    assert not outcome["published"]
+    assert any(last_day in e and "2026-10-30" in e for e in outcome["errors"]), outcome["errors"]
+    after = folder_fingerprints(workspace)
+    assert {k: v for k, v in after.items() if not k.startswith("upload")} == \
+           {k: v for k, v in before.items() if not k.startswith("upload")}
+
+
+def test_duplicate_payroll_rows_are_rejected(workspace, cfg):
+    files = build_october(workspace / "upload", "ok", data_dir=workspace / "data")
+    lines = files["payroll_paid_hours.csv"].decode().splitlines()
+    files["payroll_paid_hours.csv"] = ("\n".join(lines + [lines[-1]]) + "\n").encode()
+    outcome = kpi.process_upload(files, workspace / "data", workspace / "reported", cfg, CONFIG)
+    assert not outcome["published"]
+    assert any("payroll_paid_hours.csv" in e and "duplicate" in e for e in outcome["errors"]), outcome["errors"]

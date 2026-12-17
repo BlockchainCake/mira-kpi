@@ -359,18 +359,18 @@ TILEN_WHY = {
     "T0": "The draft board-slide method: only codes 210-218, Cloud minutes as logged, all posted "
           "documents. This is the number on the board slide.",
     "T1": "Adds code 219, the Mira queue created on 1 September. Checking Mira's proposals is document "
-          "work; leaving it out makes September look faster than it was.",
+          "work; leaving it out makes {month} look faster than it was.",
     "T2": "Rounds each Cloud entry up to 15 minutes, as v3 entries were. In the Zagreb pilot, {fit} of "
           "{pairs} matched entries fit 'v3 = Cloud rounded up to 15 min', so raw Cloud minutes are not "
           "comparable with the summer baseline. This is the proposed measure.",
     "T3": "A definition choice, not a correction: counts only documents a person handled, so auto-posted "
-          "e-invoices drop out of September. Shown so both parties see its effect; the proposed measure "
+          "e-invoices drop out of {month}. Shown so both parties see its effect; the proposed measure "
           "keeps all posted documents.",
 }
 
 IVO_WHY = {
     "I0": "Ivo's original view: paid hours of all staff divided by incoming invoices a person touched. "
-          "September looks worse mainly because the {auto:,} e-invoices Mira auto-posted drop out of the "
+          "{month} looks worse mainly because the {auto:,} e-invoices Mira auto-posted drop out of the "
           "touched-invoice count, so fewer invoices ({month_docs:,} vs a summer average of "
           "{avg_docs:,.0f}) share the same hours; paid hours rose only {paid_change:.1%}.",
     "I1": "Keeps only the cohort accountants. Team leads, payroll specialists, joiners and leavers do "
@@ -405,7 +405,7 @@ def tilen_bridge(data, cfg, month):
     for step, description, options in TILEN_STEPS:
         table = kpi_by_office(data, cfg, month, **options)
         rows.append(bridge_row(step, description, table))
-    numbers = pilot_fit_text(data, cfg)
+    numbers = dict(pilot_fit_text(data, cfg), month=month_label(month))
     why = {step: text.format(**numbers) for step, text in TILEN_WHY.items()}
     return add_step_changes(pd.DataFrame(rows), why)
 
@@ -460,6 +460,7 @@ def ivo_bridge(data, cfg, month):
                                           & (data["documents"]["month"] == month)]
     months = len(cfg["baseline_months"])
     why = dict(IVO_WHY, I0=IVO_WHY["I0"].format(
+        month=month_label(month),
         auto=int(invoices_in_month["auto_posted"].sum()),
         month_docs=i0["month_docs"],
         avg_docs=i0["baseline_docs"] / months,
@@ -668,13 +669,13 @@ def cross_check_payroll_share(data, cfg, month):
 CROSS_CHECKS = [
     ("Pilot ratio scaling", cross_check_pilot_ratio,
      "Scales the summer baseline by the Zagreb pilot's ratio of Cloud to v3 minutes (all entries, "
-     "codes 210-218) and compares it with raw September Cloud minutes on codes 210-219.",
+     "codes 210-218) and compares it with raw {month} Cloud minutes on codes 210-219.",
      "One office, nine working days and one average ratio; the matched pilot entries support the "
      "entry-level rule (Cloud rounded up to 15 minutes) better than an average."),
     ("Summer document mix held fixed", cross_check_summer_mix,
-     "Re-weights September's minutes per invoice and per bank line to summer's mix of invoices and "
+     "Re-weights {month}'s minutes per invoice and per bank line to summer's mix of invoices and "
      "bank lines.",
-     "Answers a different question (what if September had summer's mix?) and removes a real change "
+     "Answers a different question (what if {month} had summer's mix?) and removes a real change "
      "in workload."),
     ("June-July baseline only", cross_check_short_baseline,
      "The proposed measure with August left out of the baseline.",
@@ -700,10 +701,11 @@ def cross_checks(data, cfg, month):
     rows = []
     for name, function, what, why_not in CROSS_CHECKS:
         values = function(data, cfg, month)
-        rows.append({"cross_check": name, "what_it_does": what,
+        label = month_label(month)
+        rows.append({"cross_check": name, "what_it_does": what.format(month=label),
                      "baseline_min_per_doc": values["baseline_min_per_doc"],
                      "month_min_per_doc": values["month_min_per_doc"],
-                     "reduction": values["reduction"], "why_not_in_range": why_not})
+                     "reduction": values["reduction"], "why_not_in_range": why_not.format(month=label)})
     return pd.DataFrame(rows)
 
 
@@ -802,7 +804,8 @@ def quality_segments(mira_docs, by=("format", "issuer_country", "confidence_band
     """Counts of reviewed, corrected and not-reviewed documents per segment.
 
     correction_rate = corrected / reviewed, over reviewed documents only. E-invoices get no
-    rate: an accepted e-invoice is always auto-posted, so a reviewed one is always corrected.
+    rate: every e-invoice Mira proposed was either corrected by a person or auto-posted without
+    being opened; there is no 'opened and accepted' category, so the rate would be 100% by construction.
     """
     table = mira_docs.groupby(list(by), observed=True).agg(
         reviewed=("reviewed", "sum"),
@@ -1231,9 +1234,10 @@ def safeguards(data, cfg, month):
          "evidence": (f"E-invoices below {threshold:.2f}, all staff: {int(low['corrected'].sum())} were "
                       f"corrected by a person and {int(low['not_reviewed'].sum())} were posted without "
                       f"anyone opening them. At {threshold:.2f} or higher: {int(high['corrected'].sum())} "
-                      f"corrected, {int(high['not_reviewed'].sum())} posted unopened. Counts only: an "
-                      f"accepted e-invoice is always auto-posted, so a correction rate would be 100% by "
-                      f"construction."),
+                      f"corrected, {int(high['not_reviewed'].sum())} posted unopened. Counts only: every "
+                      f"e-invoice Mira proposed was either corrected by a person or auto-posted without "
+                      f"being opened; there is no 'opened and accepted' category, so a correction rate "
+                      f"would be 100% by construction."),
          "low_corrected": int(low["corrected"].sum()), "low_not_reviewed": int(low["not_reviewed"].sum()),
          "high_corrected": int(high["corrected"].sum()), "high_not_reviewed": int(high["not_reviewed"].sum())},
     ]
@@ -1267,6 +1271,8 @@ CONFIG_MEANINGS = {
     "quality.auto_post_threshold": "Confidence below which an auto-posted e-invoice is flagged.",
     "checks.grid_share_max": "Reserved for the grid-entries check (not built in this version).",
     "checks.coverage_min_share": "Warn if a person's logged hours are below this share of paid hours.",
+    "checks.timesheet_end_max_working_days": "Reject an upload whose Cloud export ends more than this many "
+                                             "working days before the month's last working day.",
     "checks.carry_over_margin": "Reserved for the carry-over warning (not built in this version).",
 }
 
@@ -1335,6 +1341,11 @@ def check_content(data):
         duplicates = sorted(table.loc[table[column].duplicated(), column].unique())
         if duplicates:
             errors.append(f"{name}: duplicate {column}: {', '.join(duplicates[:10])}.")
+    payroll_keys = data["payroll"][["accountant_id", "month"]]
+    repeated = payroll_keys[payroll_keys.duplicated()].drop_duplicates()
+    if len(repeated):
+        listed = ", ".join(f"{p} {m}" for p, m in repeated.head(10).itertuples(index=False))
+        errors.append(f"payroll_paid_hours.csv: duplicate rows for (accountant_id, month): {listed}.")
     staff = set(data["staff"]["accountant_id"])
     for name, ids in [("documents.csv (owner_id)", data["documents"]["owner_id"]),
                       ("payroll_paid_hours.csv", data["payroll"]["accountant_id"])]:
@@ -1389,6 +1400,36 @@ def check_periods(data, cfg):
     return errors
 
 
+def check_completeness(data, cfg):
+    """Errors when the Cloud export for the loaded month stops before the month does.
+
+    Working days are Monday to Friday (no holiday calendar). The export is incomplete if its last
+    entry is more than checks.timesheet_end_max_working_days working days before the month's last
+    working day, or before the last document posted in that month.
+    """
+    month = loaded_month(data)
+    max_days = cfg["checks"].get("timesheet_end_max_working_days", 2)
+    cloud_days = data["cloud"].loc[data["cloud"]["month"] == month, "date"]
+    if cloud_days.empty:
+        return []                       # check_periods already reports a missing month
+    last_entry = cloud_days.max()
+    month_end = (pd.Period(month, freq="M").end_time).strftime("%Y-%m-%d")
+    last_working_day = str(np.busday_offset(month_end, 0, roll="backward"))
+    posted = data["documents"].loc[data["documents"]["month"] == month, "posted_at"]
+    last_posted = posted.str[:10].max() if not posted.empty else None
+    errors = []
+    short_by = int(np.busday_count(last_entry, last_working_day))
+    if short_by > max_days:
+        errors.append(f"timesheets_cloud.csv ends on {last_entry}, {short_by} working days before the last "
+                      f"working day of {month_label(month)} ({last_working_day}). The export looks "
+                      f"incomplete; export the full month and upload again.")
+    if last_posted is not None and last_entry < last_posted:
+        errors.append(f"timesheets_cloud.csv ends on {last_entry}, before the last document posted in "
+                      f"{month_label(month)} ({last_posted}). The export looks incomplete; export the "
+                      f"full month and upload again.")
+    return errors
+
+
 def validate_inputs(data_dir, cfg):
     """Validate one folder of input files.
 
@@ -1404,6 +1445,8 @@ def validate_inputs(data_dir, cfg):
         result["errors"].append(str(problem))
         return result
     result["errors"] += check_content(data) + check_periods(data, cfg)
+    if not result["errors"]:
+        result["errors"] += check_completeness(data, cfg)
     if result["errors"]:
         return result
     result["month"] = loaded_month(data)

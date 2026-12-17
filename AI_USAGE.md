@@ -37,7 +37,7 @@ I used two models in four environments:
 
 **In the other runs' work (caught by re-running the data in the main chat):**
 - Claude project: compared the Zagreb pilot over 18 to 31 August, but the new app has no entries on 31 August. Correcting it changed the ratio from 0.655 to 0.767 and removed a false "405 vs 486 entries" discrepancy.
-- Astra: an operations cohort of 40 that didn't follow its own rule (39 is correct).
+- Astra: applied the month-over-month cohort rule to the wrong pair of months; for August vs September it gives 39 people, while Astra's 40 is correct for September vs October.
 
 **In Claude Code's work (caught in the main chat's review):**
 - A bridge step that mixed the two time apps (27.2%, the same trap as the original 31.4%).

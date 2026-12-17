@@ -55,3 +55,4 @@ checks:
   grid_share_max: 0.20          # warn if more Cloud entries than this are exact multiples of 15 min
   coverage_min_share: 0.20      # warn if logged hours < this share of paid hours
   carry_over_margin: 0.05       # warn if carry-over exceeds the rolling norm by more than this
+  timesheet_end_max_working_days: 2   # reject a Cloud export that ends this many+1 working days early
