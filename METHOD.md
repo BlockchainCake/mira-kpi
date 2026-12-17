@@ -100,7 +100,7 @@ unless stated. *(bundled data values.)*
    staff, 18 to 28 August, all entries (not matched pairs): 5,945 ÷ 7,755 = 0.767. Scaled baseline =
    8.2598 × 0.767 = 6.33 minutes per document, compared with raw September Cloud minutes on codes
    210 to 219: 47,655.88 ÷ 7,926 = 6.01.
-   *Not in the range:* one office, eleven days and one average ratio; the matched pilot entries
+   *Not in the range:* one office, nine working days and one average ratio; the matched pilot entries
    support the entry-level rounding rule better than an average.
 2. **Summer document mix held fixed: 10.24%.** September grid minutes on codes 210 to 219 are split
    into invoice work (210, 211), bank work (213, 214) and common work (the other codes). September

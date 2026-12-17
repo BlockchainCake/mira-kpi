@@ -370,8 +370,9 @@ TILEN_WHY = {
 
 IVO_WHY = {
     "I0": "Ivo's original view: paid hours of all staff divided by incoming invoices a person touched. "
-          "September looks worse because paid hours rose while bank lines and auto-posted e-invoices "
-          "are not counted.",
+          "September looks worse mainly because the {auto:,} e-invoices Mira auto-posted drop out of the "
+          "touched-invoice count, so fewer invoices ({month_docs:,} vs a summer average of "
+          "{avg_docs:,.0f}) share the same hours; paid hours rose only {paid_change:.1%}.",
     "I1": "Keeps only the cohort accountants. Team leads, payroll specialists, joiners and leavers do "
           "not process these documents in the same way.",
     "I2": "Adds bank lines. They are in Mira's scope and a large share of the accountants' document work.",
@@ -454,7 +455,16 @@ def ivo_bridge(data, cfg, month):
                  **recorded_time_per_doc(data, cfg, month, cohort)})
     agreed = kpi_by_office(data, cfg, month, include_queue=True, stopwatch="grid", doc_scope="all")
     rows.append(bridge_row("I5", "Only codes 210-219, same grid (= T2, agreed measure)", agreed))
-    return add_step_changes(pd.DataFrame(rows), IVO_WHY)
+    i0 = rows[0]
+    invoices_in_month = data["documents"][(data["documents"]["doc_type"] == "incoming_invoice")
+                                          & (data["documents"]["month"] == month)]
+    months = len(cfg["baseline_months"])
+    why = dict(IVO_WHY, I0=IVO_WHY["I0"].format(
+        auto=int(invoices_in_month["auto_posted"].sum()),
+        month_docs=i0["month_docs"],
+        avg_docs=i0["baseline_docs"] / months,
+        paid_change=i0["month_minutes"] / (i0["baseline_minutes"] / months) - 1))
+    return add_step_changes(pd.DataFrame(rows), why)
 
 
 def recorded_time_per_doc(data, cfg, month, people):
@@ -659,7 +669,7 @@ CROSS_CHECKS = [
     ("Pilot ratio scaling", cross_check_pilot_ratio,
      "Scales the summer baseline by the Zagreb pilot's ratio of Cloud to v3 minutes (all entries, "
      "codes 210-218) and compares it with raw September Cloud minutes on codes 210-219.",
-     "One office, eleven days and one average ratio; the matched pilot entries support the "
+     "One office, nine working days and one average ratio; the matched pilot entries support the "
      "entry-level rule (Cloud rounded up to 15 minutes) better than an average."),
     ("Summer document mix held fixed", cross_check_summer_mix,
      "Re-weights September's minutes per invoice and per bank line to summer's mix of invoices and "
@@ -847,12 +857,14 @@ def coverage(data, cfg, month):
     ts = data["timesheets"]
     logged = ts[ts["person_id"].isin(people)].groupby(["person_id", "month"])["minutes_raw"].sum() / 60
     paid = data["payroll"].set_index(["accountant_id", "month"])["paid_h"]
+    names = dict(zip(data["staff"]["accountant_id"], data["staff"]["name"]))
     rows = []
     for m in months:
         for person in people:
             logged_h = logged.get((person, m), 0.0)
             paid_h = paid.get((person, m), np.nan)
-            rows.append({"person_id": person, "month": m, "logged_h": logged_h, "paid_h": paid_h,
+            rows.append({"person_id": person, "name": names[person], "month": m,
+                         "logged_h": logged_h, "paid_h": paid_h,
                          "flagged": bool(logged_h == 0 or logged_h < cfg["checks"]["coverage_min_share"] * paid_h)})
     return pd.DataFrame(rows)
 
@@ -1080,6 +1092,12 @@ def new_task_codes(data, month):
     return unknown, first_used
 
 
+def code_names(codes, data):
+    """[219, 402] -> '219 (Mira queue), 402 (Training)', names from task_codes.csv."""
+    names = dict(zip(data["task_codes"]["code"], data["task_codes"]["name_en"]))
+    return ", ".join(f"{code} ({names.get(code, 'not in task_codes.csv')})" for code in codes)
+
+
 def operations_sentence(ops):
     """Plain sentence for the month-over-month operations view."""
     if not ops["available"]:
@@ -1113,9 +1131,9 @@ def data_checks(data, cfg, month):
         "check": "New task codes",
         "status": "warning" if unknown or first_used else "ok",
         "count": len(unknown) + len(first_used),
-        "message": (f"Codes not in task_codes.csv: {', '.join(map(str, unknown)) or 'none'}. "
+        "message": (f"Codes not in task_codes.csv: {code_names(unknown, data) or 'none'}. "
                     f"Codes used for the first time in {month_label(month)}: "
-                    f"{', '.join(map(str, first_used)) or 'none'}."),
+                    f"{code_names(first_used, data) or 'none'}."),
         "what_to_do": "Confirm with IT what each new code is for and whether it is document work; if so, "
                       "agree in writing before adding it to time.doc_codes in config.yaml.",
     })

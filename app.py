@@ -288,6 +288,8 @@ def page_this_month(results):
 # ---------------------------------------------------------------------------
 
 BANDS = ["< 0.80", "0.80 to 0.89", ">= 0.90"]
+FORMAT_NAMES = {"bank_xml": "Bank line", "einvoice_xml": "E-invoice", "pdf_native": "PDF", "pdf_scan": "Scanned PDF"}
+HIGHLIGHT = ("Scanned PDF", "RS", "Mira confidence >= 0.90")   # Serbian scans Mira was confident about
 
 
 def quality_cell(row):
@@ -302,8 +304,19 @@ def quality_matrix(segments):
     cells = segments.assign(cell=segments.apply(quality_cell, axis=1))
     table = cells.pivot(index=["format", "issuer_country"], columns="confidence_band", values="cell")
     table = table.reindex(columns=[b for b in BANDS if b in table.columns]).fillna("–")
+    table = table.rename(index=FORMAT_NAMES, level=0).rename(columns=lambda b: f"Mira confidence {b}")
     table.index.names = ["Format", "Issuer country"]
-    return table.rename(columns=lambda b: f"Mira confidence {b}")
+    table.columns.name = None
+    return table
+
+
+def highlight_serbian_scans(table):
+    """Styler: bold, tinted cell for Serbian scans at confidence 0.90 or higher."""
+    styles = pd.DataFrame("", index=table.index, columns=table.columns)
+    row, column = HIGHLIGHT[:2], HIGHLIGHT[2]
+    if row in styles.index and column in styles.columns:
+        styles.loc[row, column] = "background-color: #fde3d3; font-weight: bold; border: 2px solid #f47230"
+    return table.style.apply(lambda _: styles, axis=None)
 
 
 def show_safeguards(results):
@@ -336,35 +349,37 @@ def show_review_lists(results):
 
 
 def page_mira_needs_human(results):
-    """Page 2: where Mira's proposals needed a person, for the Belgrade lead and the COO."""
+    """Page 2: where Mira's proposals needed a person. Answer first (safeguards, lists), then detail."""
     st.header(f"Where Mira needs a human: {kpi.month_label(results['month'])}")
     st.markdown(
         "- **Reviewed:** a person saw Mira's proposal (all formats except auto-posted e-invoices).\n"
         "- **Corrected:** the person changed Mira's proposal. Correction rate = corrected ÷ reviewed.\n"
         "- **Not reviewed:** e-invoices Mira posted without anyone opening them. Their error rate is "
         "unknown, so it is never shown as a correction rate.")
-    who = st.radio("Documents of", ["All staff", f"The {results['headline']['cohort_size']} accountants (KPI cohort)"],
-                   horizontal=True)
-    segments = results["quality_all_staff"] if who == "All staff" else results["quality_cohort"]
-    st.subheader("Correction rate by format, issuer country and Mira confidence")
-    st.table(quality_matrix(segments))
-    st.caption("E-invoices are counts only: an e-invoice that someone opened and accepted is auto-posted "
-               "by definition, so every reviewed e-invoice is a corrected one and a rate would be 100% "
-               "by construction. Scans and PDFs keep their rates. Small counts give unstable rates.")
-    st.subheader("By office (all staff)")
-    office = results["quality_by_office"]
-    st.table(pd.DataFrame({
-        "Office": [office_name(c) for c in office["owner_office"]],
-        "Format": office["format"],
-        "Reviewed": office["reviewed"].astype(int),
-        "Corrected": office["corrected"].astype(int),
-        "Correction rate": ["–" if pd.isna(v) else f"{v:.0%}" for v in office["correction_rate"]],
-        "Not reviewed (auto-posted)": office["not_reviewed"].astype(int),
-    }).set_index(["Office", "Format"]))
-    st.divider()
     show_safeguards(results)
     st.divider()
     show_review_lists(results)
+    st.divider()
+    st.subheader("Detail: correction rate by format, issuer country and Mira confidence")
+    who = st.radio("Documents of", ["All staff", f"The {results['headline']['cohort_size']} accountants (KPI cohort)"],
+                   horizontal=True)
+    segments = results["quality_all_staff"] if who == "All staff" else results["quality_cohort"]
+    st.table(highlight_serbian_scans(quality_matrix(segments)))
+    st.caption("Outlined cell: Serbian scans that Mira was at least 90% confident about. Most of them still "
+               "needed a correction, which is the evidence for the first safeguard.")
+    st.caption("E-invoices are counts only: an e-invoice that someone opened and accepted is auto-posted "
+               "by definition, so every reviewed e-invoice is a corrected one and a rate would be 100% "
+               "by construction. Other formats keep their rates. Small counts give unstable rates.")
+    st.subheader("Detail: by office (all staff)")
+    office = results["quality_by_office"]
+    st.table(pd.DataFrame({
+        "Office": [office_name(c) for c in office["owner_office"]],
+        "Format": [FORMAT_NAMES.get(f, f) for f in office["format"]],
+        "Reviewed": [f"{int(n):,}" for n in office["reviewed"]],
+        "Corrected": [f"{int(n):,}" for n in office["corrected"]],
+        "Correction rate": ["–" if pd.isna(v) else f"{v:.0%}" for v in office["correction_rate"]],
+        "Not reviewed (auto-posted)": [f"{int(n):,}" for n in office["not_reviewed"]],
+    }).set_index(["Office", "Format"]))
 
 
 # ---------------------------------------------------------------------------
@@ -396,14 +411,14 @@ def page_data_checks(results, restatement_list, folder):
     st.subheader("Coverage: flagged person-months")
     flagged = results["coverage"][results["coverage"]["flagged"]]
     st.table(pd.DataFrame({
-        "Person": flagged["person_id"],
+        "Person": flagged["person_id"] + " " + flagged["name"],
         "Month": [kpi.month_label(m) for m in flagged["month"]],
         "Logged hours": [f"{v:.1f}" for v in flagged["logged_h"]],
         "Paid hours": [f"{v:.1f}" for v in flagged["paid_h"]],
     }).set_index("Person"))
     st.caption("The page reports the flag without guessing a cause.")
 
-    st.subheader("Carry-over: arrivals not posted in their month")
+    st.subheader("Carry-over: arrivals not posted in their month (all staff)")
     carry = results["carry_over"]
     st.table(pd.DataFrame({
         "Arrival month": [kpi.month_label(m) for m in carry["month"]],
@@ -411,7 +426,9 @@ def page_data_checks(results, restatement_list, folder):
         "Not posted that month": [f"{n:,}" for n in carry["carried_over"]],
         "Share": [f"{v:.0%}" for v in carry["share"]],
     }).set_index("Arrival month"))
-    st.caption("Shown for reference; the automatic carry-over warning is not built in this version.")
+    st.caption(f"All staff: every in-scope document that arrived in the month, whoever owns it (the KPI "
+               f"itself uses the {results['headline']['cohort_size']} accountants). Shown for reference; "
+               f"the automatic carry-over warning is not built in this version.")
 
     st.subheader("Zagreb pilot calibration (18 to 28 August 2026)")
     pilot = results["pilot_calibration"]

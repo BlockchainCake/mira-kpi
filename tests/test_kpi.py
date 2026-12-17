@@ -469,3 +469,20 @@ def test_fingerprint_table_matches_lock():
     table = kpi.fingerprint_table(kpi.file_fingerprints(ROOT / "data"), ROOT / "reported")
     assert len(table) == 6
     assert (table["vs locked 2026-09"] == "same").all()
+
+
+# --- Review fixes (Pages 2-4) --------------------------------------------------------------
+
+def test_review_fix_wording(data, cfg):
+    i0 = kpi.ivo_bridge(data, cfg, SEPT).set_index("step").loc["I0", "why"]
+    assert "824 e-invoices Mira auto-posted" in i0 and "2,720 vs a summer average of 2,973" in i0
+    assert "paid hours rose only 2.5%" in i0
+    checks = {c["check"]: c["message"] for c in kpi.data_checks(data, cfg, SEPT)}
+    assert "219 (Mira queue), 402 (Training)" in checks["New task codes"]
+    table = kpi.cross_checks(data, cfg, SEPT).set_index("cross_check")
+    assert "nine working days" in table.loc["Pilot ratio scaling", "why_not_in_range"]
+
+
+def test_coverage_has_names(data, cfg):
+    flagged = kpi.coverage(data, cfg, SEPT).query("flagged")
+    assert ("LJ01", "Alenka Kavčič") in set(zip(flagged["person_id"], flagged["name"]))
