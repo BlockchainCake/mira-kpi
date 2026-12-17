@@ -1,4 +1,15 @@
+# environment
 .venv/
-out/
 __pycache__/
+*.pyc
 .pytest_cache/
+
+# generated output
+out/
+october_upload/
+upload/
+
+# local secrets and OS files
+.streamlit/secrets.toml
+.DS_Store
+Thumbs.db
