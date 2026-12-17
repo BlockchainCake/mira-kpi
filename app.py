@@ -131,7 +131,7 @@ def target_chart(headline):
     target = headline["target"] * 100
     fig.add_vline(x=target, line=dict(color=GRAY, dash="dash", width=2))
     fig.add_annotation(x=target, y=1.0, yref="paper", text=f"{target:.0f}% {headline['target_label']}",
-                       showarrow=False, xanchor="left", yanchor="bottom", font=dict(color=TEXT_SECONDARY, size=12))
+                       showarrow=False, xanchor="right", yanchor="bottom", font=dict(color=TEXT_SECONDARY, size=12))
     fig.update_layout(
         height=150, margin=dict(l=10, r=10, t=30, b=10), showlegend=False,
         xaxis=dict(range=[0, max(target, headline["range_high"] * 100) + 8], ticksuffix="%",
@@ -589,10 +589,9 @@ def show_upload_outcome():
     if not outcome:
         return
     if outcome["published"]:
+        note = " Data-check warnings are listed in the banner below." if outcome["warnings"] else ""
         st.success(f"**{kpi.month_label(outcome['month'])} loaded and published** to "
-                   f"reported/{outcome['month']}/. All pages now use the new files.")
-        for warning in outcome["warnings"]:
-            st.warning(f"**{warning['check']}:** {warning['message']}")
+                   f"reported/{outcome['month']}/. All pages now use the new files.{note}")
     else:
         lines = "\n".join(f"- {e}" for e in outcome["errors"])
         st.error(f"**Upload rejected. Nothing was published** and the data in use is unchanged.\n{lines}")

@@ -970,15 +970,21 @@ def target_label(cfg, month):
     """Label of the 30% line: the contract target in the contract month, a reference afterwards."""
     if month == cfg["contract_month"]:
         return cfg["target"]["label"]
-    return cfg["target"]["label"] + ", shown as historical reference"
+    return f"contract target, {month_label(cfg['contract_month'])} only"
 
 
-def headline_sentence(reduction_value, target):
-    """One plain-language sentence on the headline, e.g. 'about 12% lower ... Below the 30% target.'"""
+def headline_sentence(reduction_value, target, contract_month=None):
+    """One plain-language sentence on the headline, e.g. 'about 12% lower ... Below the 30% target.'
+
+    The target is compared only in the contract month. For any other month pass contract_month
+    ('2026-09'): the sentence then says the target applied to that month, without comparing.
+    """
     whole = round(abs(reduction_value) * 100)
     direction = "lower" if reduction_value >= 0 else "higher"
     first = f"Recorded time per document is about {whole}% {direction} than in summer."
-    if reduction_value >= target:
+    if contract_month is not None:
+        second = f"The {target:.0%} contract target applied to {month_label(contract_month)}."
+    elif reduction_value >= target:
         second = f"At or above the {target:.0%} target."
     else:
         second = f"Below the {target:.0%} target."
@@ -1579,7 +1585,8 @@ def compute_all(data, cfg, month=None):
             "is_contract_month": month == cfg["contract_month"],
             "cohort_size": len(cohort),
             "scenarios": int(grid.size),
-            "sentence": headline_sentence(reduction_value, cfg["target"]["value"]),
+            "sentence": headline_sentence(reduction_value, cfg["target"]["value"],
+                                          None if month == cfg["contract_month"] else cfg["contract_month"]),
         },
         "available_months": available_months(data, cfg),
         "trend": trend(data, cfg, month),

@@ -313,11 +313,15 @@ def test_headline_sentence():
         "Recorded time per document is about 12% lower than in summer. Below the 30% target.")
     assert kpi.headline_sentence(-0.05, 0.30).startswith("Recorded time per document is about 5% higher")
     assert kpi.headline_sentence(0.31, 0.30).endswith("At or above the 30% target.")
+    # other months: no comparison with the September-only target
+    assert kpi.headline_sentence(0.1172, 0.30, "2026-09") == (
+        "Recorded time per document is about 12% lower than in summer. "
+        "The 30% contract target applied to September 2026.")
 
 
 def test_target_label(cfg):
     assert kpi.target_label(cfg, SEPT) == "September 2026 contract target (clause 7.3)"
-    assert "historical reference" in kpi.target_label(cfg, "2026-10")
+    assert kpi.target_label(cfg, "2026-10") == "contract target, September 2026 only"
 
 
 def test_workload_panel_labels_every_population(data, cfg):
