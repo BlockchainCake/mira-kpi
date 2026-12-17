@@ -13,8 +13,11 @@ python kpi.py --data data/ --out out/     # numbers only: results.json + CSV tab
 pytest                                    # checks against the agreed numbers
 ```
 
-Requires Python 3.11+. `run.sh` uses `uv` if it is installed, otherwise `python3 -m venv` and `pip`.
-Without `run.sh`, run `pip install -r requirements.txt`, then `streamlit run app.py`.
+**The only requirement is Python 3.11 or newer.** `run.sh` uses `uv` if it happens to be installed;
+otherwise it uses `python3 -m venv .venv` and `pip install -r requirements.txt` (choose another
+interpreter with `PYTHON=python3.12 ./run.sh`). On Debian/Ubuntu the venv module may need
+`sudo apt install python3-venv`; `run.sh` says so if it is missing. Without `run.sh`:
+`pip install -r requirements.txt`, then `streamlit run app.py`.
 
 ## Load a new month
 
